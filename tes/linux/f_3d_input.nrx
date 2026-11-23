@@ -1,0 +1,38 @@
+lib nrx_3d
+open3d("masukan", 200, 150)
+camera3d(0, 5, 7, 0, 0, 0)
+func frame()
+    begin3d("white")
+    end3d()
+t3Key(119, 0)
+be i = 0
+loop i < 20 and not key3d("w")
+    frame()
+    be i += 1
+print "w turun " key3d("w")
+t3Key(119, 1)
+be i = 0
+loop i < 20 and key3d("w")
+    frame()
+    be i += 1
+print "w naik " key3d("w")
+t3Klik()
+be i = 0
+loop i < 20 and not click3d()
+    frame()
+    be i += 1
+print "klik " click3d()
+t3Roda(0)
+be i = 0
+loop i < 20 and wheel3d() == 0.0
+    frame()
+    be i += 1
+print "roda " wheel3d()
+t3Key(97, 0)
+be i = 0
+loop i < 20 and typed3d() == ""
+    frame()
+    be i += 1
+print "ketik selesai"
+close3d()
+print "selesai"

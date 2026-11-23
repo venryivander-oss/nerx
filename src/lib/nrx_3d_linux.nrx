@@ -1,0 +1,1562 @@
+# nrx_3d_linux.nrx - game 3D sederhana untuk Linux: renderer perangkat lunak (algoritma pelukis) ke buffer piksel, ditampilkan lewat X11
+# (libX11.so.6); teks lewat libfreetype.so.6. Dipakai compiler sebagai pengganti nrx_3d.nrx kalau sasarannya Linux; fungsinya sama persis.
+# Slot tersembunyi 14 = alamat blok. Blok sama seperti nrx_3d.nrx (lihat file itu), dengan perbedaan:
+#   0 window X   8 buffer piksel (BGRA)   16 XImage   192 Display   200 buffer XEvent   224 FT_Library   232 GC   280 FT_Face
+#   304 status tombol (256 byte, indeks kode tombol Windows)   336 wmemset   352 buffer XQueryPointer   360 isi clipboard dalam program
+#   376 atom WM_DELETE_WINDOW   384 titik potong baris   392 [t0, t1] pemotongan garis   400 buffer XLookupString
+
+func gD(p int, i int) double
+    return peek(p, i * 8, "double")
+
+func sD(p int, i int, v double) int
+    poke(p, i * 8, "double", v)
+    return 0
+func w3B() int
+    be b = _gget(14)
+    if b == 0
+        be b = alloc(1024)
+        _gset(14, b)
+        poke64(b, 72, alloc(2048))
+        poke64(b, 80, alloc(128))
+        poke64(b, 88, alloc(256))
+        poke64(b, 96, alloc(384 * 8001))
+        poke64(b, 104, alloc(64 * 2001))
+        poke64(b, 120, 60)
+        poke64(b, 168, 27)
+        poke64(b, 176, alloc(2560))
+        poke64(b, 200, alloc(256))
+        poke64(b, 208, alloc(2048))
+        poke64(b, 216, alloc(512))
+        poke64(b, 224, 0)
+        poke64(b, 248, alloc(32))
+        poke64(b, 264, alloc(2048))
+        poke64(b, 272, alloc(2048))
+        poke64(b, 280, 0)
+        poke64(b, 288, alloc(8 * 8001))
+        poke64(b, 296, alloc(8 * 8001))
+        poke64(b, 304, alloc(256))
+        poke64(b, 336, dllFn("libc.so.6", "wmemset"))
+        poke64(b, 352, alloc(64))
+        poke64(b, 384, alloc(512))
+        poke64(b, 392, alloc(32))
+        poke64(b, 400, alloc(32))
+        be ty = ""
+        poke64(b, 144, asInt(ty))
+        poke(b, 136, "double", 0.016)
+        w3Ident(peek64(b, 80))
+        be c = peek64(b, 88)
+        sD(c, 0, 6.0)
+        sD(c, 1, 6.0)
+        sD(c, 2, 6.0)
+        sD(c, 16, 0.0)
+        sD(c, 17, 0.0)
+        sD(c, 18, 0.0)
+    return b
+
+func w3Aman(fn string) int
+    be b = w3B()
+    if peek64(b, 48) == 0
+        _lempar(fn + ": open the window first with open3d(title, width, height)")
+    return b
+
+func w3Dalam(fn string) int
+    be b = w3Aman(fn)
+    if peek64(b, 56) == 0
+        _lempar(fn + ": draw between begin3d(color) and end3d()")
+    return b
+
+# ---------------------------------------------------------------- warna: hasil = COLORREF + alpha * 16777216
+func w3Rgb(r int, g int, bl int) int
+    return r + g * 256 + bl * 65536 + 4278190080
+
+func w3Hv(c int) int
+    if c >= 48 and c <= 57
+        return c - 48
+    if c >= 97 and c <= 102
+        return c - 87
+    if c >= 65 and c <= 70
+        return c - 55
+    return 0 - 1
+
+func w3Hex2(s string, p int) int
+    be a = w3Hv(ord(s, p))
+    be c = w3Hv(ord(s, p + 1))
+    if a < 0 or c < 0
+        return 0 - 1
+    return a * 16 + c
+
+func w3Color(fn string, s string) int
+    if s == "red"
+        return w3Rgb(230, 41, 55)
+    if s == "green"
+        return w3Rgb(0, 228, 48)
+    if s == "blue"
+        return w3Rgb(0, 121, 241)
+    if s == "white"
+        return w3Rgb(255, 255, 255)
+    if s == "black"
+        return w3Rgb(0, 0, 0)
+    if s == "gray"
+        return w3Rgb(130, 130, 130)
+    if s == "darkgray"
+        return w3Rgb(80, 80, 80)
+    if s == "yellow"
+        return w3Rgb(253, 249, 0)
+    if s == "orange"
+        return w3Rgb(255, 161, 0)
+    if s == "purple"
+        return w3Rgb(200, 122, 255)
+    if s == "pink"
+        return w3Rgb(255, 109, 194)
+    if s == "brown"
+        return w3Rgb(127, 106, 79)
+    if s == "skyblue"
+        return w3Rgb(102, 191, 255)
+    if len(s) >= 7 and ord(s, 0) == 35
+        be r = w3Hex2(s, 1)
+        be g = w3Hex2(s, 3)
+        be bl = w3Hex2(s, 5)
+        be al = 255
+        if len(s) == 9
+            be al = w3Hex2(s, 7)
+        if r >= 0 and g >= 0 and bl >= 0 and al >= 0 and (len(s) == 7 or len(s) == 9)
+            return r + g * 256 + bl * 65536 + al * 16777216
+    _lempar(fn + ": color " + s + " not recognized (example: \"red\" or \"#ff8800\")")
+    return 0
+
+func w3Cr(c int) int
+    return c % 16777216
+
+func w3Alfa(c int) int
+    return idiv(c, 16777216)
+
+func w3Redup(c int, f double) int
+    be r = int((c % 256) * f)
+    be g = int((idiv(c, 256) % 256) * f)
+    be bl = int((idiv(c, 65536) % 256) * f)
+    return r + g * 256 + bl * 65536 + (idiv(c, 16777216) * 16777216)
+
+# ---------------------------------------------------------------- matriks 4x4 (baris, double)
+func w3Ident(m int) int
+    for k in range(16)
+        sD(m, k, 0.0)
+    sD(m, 0, 1.0)
+    sD(m, 5, 1.0)
+    sD(m, 10, 1.0)
+    sD(m, 15, 1.0)
+    return 0
+
+# m = m * n   (n: 16 double di tmp)
+func w3Kali(m int, n int) int
+    be tmp = peek64(w3B(), 208) + 1024
+    for i in range(4)
+        for j in range(4)
+            be s = 0.0
+            for k in range(4)
+                be s = s + gD(m, i * 4 + k) * gD(n, k * 4 + j)
+            sD(tmp, i * 4 + j, s)
+    for k in range(16)
+        sD(m, k, gD(tmp, k))
+    return 0
+
+func push3d() int
+    be b = w3Dalam("push3d")
+    be d = peek64(b, 64)
+    if d >= 16
+        _lempar("push3d: too deep (maximum 16 levels)")
+    be st = peek64(b, 72)
+    be m = peek64(b, 80)
+    for k in range(16)
+        sD(st, d * 16 + k, gD(m, k))
+    poke64(b, 64, d + 1)
+    return 0
+
+func pop3d() int
+    be b = w3Dalam("pop3d")
+    be d = peek64(b, 64)
+    if d == 0
+        _lempar("pop3d without push3d")
+    be st = peek64(b, 72)
+    be m = peek64(b, 80)
+    for k in range(16)
+        sD(m, k, gD(st, (d - 1) * 16 + k))
+    poke64(b, 64, d - 1)
+    return 0
+
+func move3d(x double, y double, z double) int
+    be b = w3Dalam("move3d")
+    if peek64(b, 64) == 0
+        _lempar("move3d: call push3d() first")
+    be n = peek64(b, 208) + 1536
+    w3Ident(n)
+    sD(n, 3, x)
+    sD(n, 7, y)
+    sD(n, 11, z)
+    w3Kali(peek64(b, 80), n)
+    return 0
+
+func turn3d(sumbu string, derajat double) int
+    be b = w3Dalam("turn3d")
+    if peek64(b, 64) == 0
+        _lempar("turn3d: call push3d() first")
+    be n = peek64(b, 208) + 1536
+    w3Ident(n)
+    be a = derajat * 3.141592653589793 / 180.0
+    be c = cos(a)
+    be s = sin(a)
+    if sumbu == "x"
+        sD(n, 5, c)
+        sD(n, 6, 0.0 - s)
+        sD(n, 9, s)
+        sD(n, 10, c)
+    else if sumbu == "y"
+        sD(n, 0, c)
+        sD(n, 2, s)
+        sD(n, 8, 0.0 - s)
+        sD(n, 10, c)
+    else if sumbu == "z"
+        sD(n, 0, c)
+        sD(n, 1, 0.0 - s)
+        sD(n, 4, s)
+        sD(n, 5, c)
+    else
+        _lempar("turn3d: the axis must be \"x\", \"y\", or \"z\"")
+    w3Kali(peek64(b, 80), n)
+    return 0
+
+# ---------------------------------------------------------------- kamera
+func w3Basis(b int) int
+    be c = peek64(b, 88)
+    be fx = gD(c, 16) - gD(c, 0)
+    be fy = gD(c, 17) - gD(c, 1)
+    be fz = gD(c, 18) - gD(c, 2)
+    be fl = sqrt(fx * fx + fy * fy + fz * fz)
+    if fl < 0.000001
+        be fl = 1.0
+        be fz = 0.0 - 1.0
+    be fx = fx / fl
+    be fy = fy / fl
+    be fz = fz / fl
+    be rx = 0.0 - fz
+    be rz = fx
+    be rl = sqrt(rx * rx + rz * rz)
+    if rl < 0.000001
+        be rx = 1.0
+        be rz = 0.0
+        be rl = 1.0
+    be rx = rx / rl
+    be rz = rz / rl
+    be ux = 0.0 - rz * fy
+    be uy = rz * fx - rx * fz
+    be uz = rx * fy
+    sD(c, 3, rx)
+    sD(c, 4, 0.0)
+    sD(c, 5, rz)
+    sD(c, 6, ux)
+    sD(c, 7, uy)
+    sD(c, 8, uz)
+    sD(c, 9, fx)
+    sD(c, 10, fy)
+    sD(c, 11, fz)
+    be w = peek64(b, 24)
+    be h = peek64(b, 32)
+    if w == 0
+        be w = 800
+    if h == 0
+        be h = 600
+    sD(c, 12, tan(22.5 * 3.141592653589793 / 180.0))
+    sD(c, 13, w / h)
+    sD(c, 14, w / 2.0)
+    sD(c, 15, h / 2.0)
+    return 0
+
+func camera3d(x double, y double, z double, lx double, ly double, lz double) int
+    be b = w3Aman("camera3d")
+    be c = peek64(b, 88)
+    sD(c, 0, x)
+    sD(c, 1, y)
+    sD(c, 2, z)
+    sD(c, 16, lx)
+    sD(c, 17, ly)
+    sD(c, 18, lz)
+    w3Basis(b)
+    return 0
+
+# titik dunia (x,y,z) lewat matriks model -> koordinat kamera di out[k*3..]
+func w3Cam(b int, x double, y double, z double, out int, k int) int
+    be m = peek64(b, 80)
+    be c = peek64(b, 88)
+    be wx = gD(m, 0) * x + gD(m, 1) * y + gD(m, 2) * z + gD(m, 3)
+    be wy = gD(m, 4) * x + gD(m, 5) * y + gD(m, 6) * z + gD(m, 7)
+    be wz = gD(m, 8) * x + gD(m, 9) * y + gD(m, 10) * z + gD(m, 11)
+    be dx = wx - gD(c, 0)
+    be dy = wy - gD(c, 1)
+    be dz = wz - gD(c, 2)
+    sD(out, k * 3, dx * gD(c, 3) + dy * gD(c, 4) + dz * gD(c, 5))
+    sD(out, k * 3 + 1, dx * gD(c, 6) + dy * gD(c, 7) + dz * gD(c, 8))
+    sD(out, k * 3 + 2, dx * gD(c, 9) + dy * gD(c, 10) + dz * gD(c, 11))
+    return 0
+
+func w3Sx(c int, x double, z double) int
+    return int(gD(c, 14) + x / (z * gD(c, 12) * gD(c, 13)) * gD(c, 14))
+
+func w3Sy(c int, y double, z double) int
+    return int(gD(c, 15) - y / (z * gD(c, 12)) * gD(c, 15))
+
+# ---------------------------------------------------------------- penampung poligon
+func w3Rec(b int) int
+    be n = peek64(b, 112)
+    if n >= 8000
+        return 0 - 1
+    poke64(b, 112, n + 1)
+    return peek64(b, 96) + n * 384
+
+# poligon n titik dari buf (koordinat kamera), dipotong di bidang dekat, kunci urutan = key (kalau key < 0: rata-rata kedalaman)
+func w3Poli(b int, n int, buf int, warna int, key int) int
+    if w3Alfa(warna) == 0
+        return 0
+    be cl = peek64(b, 272)
+    be m = 0
+    be dekat = 0.05
+    for i in range(n)
+        be j = i + 1
+        if j == n
+            be j = 0
+        be az = gD(buf, i * 3 + 2)
+        be bz = gD(buf, j * 3 + 2)
+        be ain = az >= dekat
+        be bdi = bz >= dekat
+        if ain
+            sD(cl, m * 3, gD(buf, i * 3))
+            sD(cl, m * 3 + 1, gD(buf, i * 3 + 1))
+            sD(cl, m * 3 + 2, az)
+            be m += 1
+        if ain != bdi
+            be t = (dekat - az) / (bz - az)
+            sD(cl, m * 3, gD(buf, i * 3) + t * (gD(buf, j * 3) - gD(buf, i * 3)))
+            sD(cl, m * 3 + 1, gD(buf, i * 3 + 1) + t * (gD(buf, j * 3 + 1) - gD(buf, i * 3 + 1)))
+            sD(cl, m * 3 + 2, dekat)
+            be m += 1
+    if m < 3 or m > 20
+        return 0
+    be rec = w3Rec(b)
+    if rec < 0
+        return 0
+    be c = peek64(b, 88)
+    be sz = 0.0
+    for i in range(m)
+        poke64(rec, 32 + i * 16, w3Sx(c, gD(cl, i * 3), gD(cl, i * 3 + 2)))
+        poke64(rec, 40 + i * 16, w3Sy(c, gD(cl, i * 3 + 1), gD(cl, i * 3 + 2)))
+        be sz = sz + gD(cl, i * 3 + 2)
+    poke64(rec, 0, 0)
+    if key >= 0
+        poke64(rec, 8, key)
+    else
+        poke64(rec, 8, int(sz / m * 100))
+    poke64(rec, 16, w3Cr(warna))
+    poke64(rec, 24, m)
+    return 1
+
+# garis antara dua titik kamera
+func w3Garis(b int, buf int, i int, j int, warna int, key int) int
+    if w3Alfa(warna) == 0
+        return 0
+    be ax = gD(buf, i * 3)
+    be ay = gD(buf, i * 3 + 1)
+    be az = gD(buf, i * 3 + 2)
+    be bx = gD(buf, j * 3)
+    be by = gD(buf, j * 3 + 1)
+    be bz = gD(buf, j * 3 + 2)
+    be dekat = 0.05
+    if az < dekat and bz < dekat
+        return 0
+    if az < dekat
+        be t = (dekat - az) / (bz - az)
+        be ax = ax + t * (bx - ax)
+        be ay = ay + t * (by - ay)
+        be az = dekat
+    else if bz < dekat
+        be t = (dekat - bz) / (az - bz)
+        be bx = bx + t * (ax - bx)
+        be by = by + t * (ay - by)
+        be bz = dekat
+    be rec = w3Rec(b)
+    if rec < 0
+        return 0
+    be c = peek64(b, 88)
+    poke64(rec, 0, 1)
+    if key >= 0
+        poke64(rec, 8, key)
+    else
+        poke64(rec, 8, int(min(az, bz) * 100) - 50)
+    poke64(rec, 16, w3Cr(warna))
+    poke64(rec, 24, 2)
+    poke64(rec, 32, w3Sx(c, ax, az))
+    poke64(rec, 40, w3Sy(c, ay, az))
+    poke64(rec, 48, w3Sx(c, bx, bz))
+    poke64(rec, 56, w3Sy(c, by, bz))
+    return 1
+
+# muka depan? (koordinat kamera kiri-tangan: normal hitung dikali kebalik)
+func w3Depan(buf int, a int, bb int, c int) int
+    be ax = gD(buf, a * 3)
+    be ay = gD(buf, a * 3 + 1)
+    be az = gD(buf, a * 3 + 2)
+    if az < 0.05 or gD(buf, bb * 3 + 2) < 0.05 or gD(buf, c * 3 + 2) < 0.05
+        return 1
+    be e1x = gD(buf, bb * 3) - ax
+    be e1y = gD(buf, bb * 3 + 1) - ay
+    be e1z = gD(buf, bb * 3 + 2) - az
+    be e2x = gD(buf, c * 3) - ax
+    be e2y = gD(buf, c * 3 + 1) - ay
+    be e2z = gD(buf, c * 3 + 2) - az
+    be nx = e1y * e2z - e1z * e2y
+    be ny = e1z * e2x - e1x * e2z
+    be nz = e1x * e2y - e1y * e2x
+    if nx * ax + ny * ay + nz * az > 0.0
+        return 1
+    return 0
+
+# ---------------------------------------------------------------- bangun datar dan ruang
+func cube(x double, y double, z double, w double, h double, d double, warna string) int
+    be b = w3Dalam("cube")
+    be c = w3Color("cube", warna)
+    w3Kubus(b, x, y, z, w, h, d, c, 0)
+    return 0
+
+func cubeWire(x double, y double, z double, w double, h double, d double, warna string) int
+    be b = w3Dalam("cubeWire")
+    be c = w3Color("cubeWire", warna)
+    w3Kubus(b, x, y, z, w, h, d, c, 1)
+    return 0
+
+func w3Kubus(b int, x double, y double, z double, w double, h double, d double, c int, kawat int) int
+    be cb = peek64(b, 264)
+    be hw = w / 2.0
+    be hh = h / 2.0
+    be hd = d / 2.0
+    for i in range(8)
+        be px = x - hw
+        be py = y - hh
+        be pz = z - hd
+        if i % 2 == 1
+            be px = x + hw
+        if idiv(i, 2) % 2 == 1
+            be py = y + hh
+        if idiv(i, 4) == 1
+            be pz = z + hd
+        w3Cam(b, px, py, pz, cb, i)
+    # muka: depan, belakang, atas, bawah, kanan, kiri (indeks titik dikemas sebagai digit)
+    be vis = peek64(b, 208) + 1700
+    for f in range(6)
+        be ia = w3Dig(416050, f, 6)
+        be ib = w3Dig(507114, f, 6)
+        be ic = w3Dig(723536, f, 6)
+        be id = w3Dig(632472, f, 6)
+        poke64(vis, f * 8, w3Depan(cb, ia, ib, ic))
+        if kawat == 0 and peek64(vis, f * 8) == 1
+            be q = peek64(b, 272) + 1024
+            for k in range(4)
+                be idx = ia
+                if k == 1
+                    be idx = ib
+                if k == 2
+                    be idx = ic
+                if k == 3
+                    be idx = id
+                sD(q, k * 3, gD(cb, idx * 3))
+                sD(q, k * 3 + 1, gD(cb, idx * 3 + 1))
+                sD(q, k * 3 + 2, gD(cb, idx * 3 + 2))
+            w3Poli(b, 4, q, w3Redup(c, w3Fk(f)), 0 - 1)
+    if kawat == 1
+        for e in range(12)
+            if peek64(vis, w3Dig(11113322, e, 12) * 8) == 1 or peek64(vis, w3Dig(342535245454, e, 12) * 8) == 1
+                w3Garis(b, cb, w3Dig(457610230123, e, 12), w3Dig(576402314567, e, 12), c, 0 - 1)
+    return 0
+
+# digit ke-i (dari kiri) dari bilangan n digit
+func w3Dig(kode int, i int, n int) int
+    be p = 1
+    for k in range(n - 1 - i)
+        be p = p * 10
+    return idiv(kode, p) % 10
+
+func w3Fk(f int) double
+    if f == 0
+        return 0.88
+    if f == 1
+        return 0.74
+    if f == 2
+        return 1.0
+    if f == 3
+        return 0.6
+    if f == 4
+        return 0.8
+    return 0.7
+func cylinder(x double, y double, z double, jariAtas double, jariBawah double, tinggi double, warna string) int
+    be b = w3Dalam("cylinder")
+    be c = w3Color("cylinder", warna)
+    be cb = peek64(b, 264)
+    for k in range(16)
+        be a = k * 3.141592653589793 / 8.0
+        w3Cam(b, x + jariBawah * cos(a), y, z + jariBawah * sin(a), cb, k)
+        w3Cam(b, x + jariAtas * cos(a), y + tinggi, z + jariAtas * sin(a), cb, 16 + k)
+    w3Cam(b, x, y + tinggi / 2.0, z, cb, 40)
+    be key = int(gD(cb, 40 * 3 + 2) * 100)
+    be q = peek64(b, 272) + 1024
+    for k in range(16)
+        be k2 = k + 1
+        if k2 == 16
+            be k2 = 0
+        for t in range(4)
+            be idx = k
+            if t == 1
+                be idx = k2
+            if t == 2
+                be idx = 16 + k2
+            if t == 3
+                be idx = 16 + k
+            sD(q, t * 3, gD(cb, idx * 3))
+            sD(q, t * 3 + 1, gD(cb, idx * 3 + 1))
+            sD(q, t * 3 + 2, gD(cb, idx * 3 + 2))
+        w3Poli(b, 4, q, c, key)
+    if jariAtas > 0.0
+        for k in range(16)
+            sD(q, k * 3, gD(cb, (16 + k) * 3))
+            sD(q, k * 3 + 1, gD(cb, (16 + k) * 3 + 1))
+            sD(q, k * 3 + 2, gD(cb, (16 + k) * 3 + 2))
+        w3Poli(b, 16, q, c, key)
+    if jariBawah > 0.0
+        for k in range(16)
+            sD(q, k * 3, gD(cb, k * 3))
+            sD(q, k * 3 + 1, gD(cb, k * 3 + 1))
+            sD(q, k * 3 + 2, gD(cb, k * 3 + 2))
+        w3Poli(b, 16, q, c, key)
+    return 0
+
+func sphere(x double, y double, z double, jari double, warna string) int
+    be b = w3Dalam("sphere")
+    be c = w3Color("sphere", warna)
+    if w3Alfa(c) == 0
+        return 0
+    be cb = peek64(b, 264)
+    w3Cam(b, x, y, z, cb, 0)
+    be cz = gD(cb, 2)
+    if cz < 0.05
+        return 0
+    be rec = w3Rec(b)
+    if rec < 0
+        return 0
+    be cm = peek64(b, 88)
+    poke64(rec, 0, 2)
+    poke64(rec, 8, int(cz * 100))
+    poke64(rec, 16, w3Cr(c))
+    poke64(rec, 24, 1)
+    poke64(rec, 32, w3Sx(cm, gD(cb, 0), cz))
+    poke64(rec, 40, w3Sy(cm, gD(cb, 1), cz))
+    poke64(rec, 48, int(jari * gD(cm, 15) / (cz * gD(cm, 12))))
+    return 0
+
+func plane(x double, y double, z double, lebar double, dalam double, warna string) int
+    be b = w3Dalam("plane")
+    be c = w3Color("plane", warna)
+    be cb = peek64(b, 264)
+    be hx = lebar / 2.0
+    be hz = dalam / 2.0
+    w3Cam(b, x - hx, y, z - hz, cb, 0)
+    w3Cam(b, x + hx, y, z - hz, cb, 1)
+    w3Cam(b, x + hx, y, z + hz, cb, 2)
+    w3Cam(b, x - hx, y, z + hz, cb, 3)
+    w3Poli(b, 4, cb, c, 100000000000)
+    return 0
+
+func grid(jumlah double, jarak double) int
+    be b = w3Dalam("grid")
+    be cb = peek64(b, 264)
+    be half = idiv(int(jumlah), 2)
+    be hs = half * jarak
+    for i in range(0 - half, half + 1)
+        be abu = w3Rgb(190, 190, 190)
+        if i == 0
+            be abu = w3Rgb(127, 127, 127)
+        w3Cam(b, i * jarak, 0.0, 0.0 - hs, cb, 0)
+        w3Cam(b, i * jarak, 0.0, hs, cb, 1)
+        w3Garis(b, cb, 0, 1, abu, 99999999000)
+        w3Cam(b, 0.0 - hs, 0.0, i * jarak, cb, 0)
+        w3Cam(b, hs, 0.0, i * jarak, cb, 1)
+        w3Garis(b, cb, 0, 1, abu, 99999999000)
+    return 0
+
+# ---------------------------------------------------------------- 2D (digambar sesudah semua benda 3D)
+func w3Op(b int) int
+    be n = peek64(b, 184)
+    if n >= 2000
+        return 0 - 1
+    poke64(b, 184, n + 1)
+    return peek64(b, 104) + n * 64
+
+func text2d(teks string, x double, y double, ukuran double, warna string) int
+    be b = w3Dalam("text2d")
+    be c = w3Color("text2d", warna)
+    if peek64(b, 64) != 0
+        _lempar("text2d: write 2D after pop3d()")
+    be o = w3Op(b)
+    if o < 0
+        return 0
+    poke64(o, 0, 2)
+    poke64(o, 8, int(x))
+    poke64(o, 16, int(y))
+    poke64(o, 24, int(ukuran))
+    poke64(o, 32, c)
+    poke64(o, 40, asInt(teks))
+    return 0
+
+func rect2d(x double, y double, w double, h double, warna string) int
+    be b = w3Dalam("rect2d")
+    be c = w3Color("rect2d", warna)
+    if peek64(b, 64) != 0
+        _lempar("rect2d: write 2D after pop3d()")
+    be o = w3Op(b)
+    if o < 0
+        return 0
+    poke64(o, 0, 1)
+    poke64(o, 8, int(x))
+    poke64(o, 16, int(y))
+    poke64(o, 24, int(w))
+    poke64(o, 32, int(h))
+    poke64(o, 40, c)
+    return 0
+
+func rectGrad2d(x double, y double, w double, h double, atas string, bawah string) int
+    be b = w3Dalam("rectGrad2d")
+    be c1 = w3Color("rectGrad2d", atas)
+    be c2 = w3Color("rectGrad2d", bawah)
+    be o = w3Op(b)
+    if o < 0
+        return 0
+    poke64(o, 0, 3)
+    poke64(o, 8, int(x))
+    poke64(o, 16, int(y))
+    poke64(o, 24, int(w))
+    poke64(o, 32, int(h))
+    poke64(o, 40, c1)
+    poke64(o, 48, c2)
+    return 0
+
+func w3Grad(dc int, x int, y int, w int, h int, c1 int, c2 int) int
+    be r1 = c1 % 256
+    be g1 = idiv(c1, 256) % 256
+    be b1 = idiv(c1, 65536) % 256
+    be r2 = c2 % 256
+    be g2 = idiv(c2, 256) % 256
+    be b2 = idiv(c2, 65536) % 256
+    be yy = 0
+    loop yy < h
+        be hh = min(2, h - yy)
+        be t = (yy + 1.0) / h
+        be rr = int(r1 + (r2 - r1) * t)
+        be gg = int(g1 + (g2 - g1) * t)
+        be bb = int(b1 + (b2 - b1) * t)
+        w3Isi(dc, x, y + yy, w, hh, rr + gg * 256 + bb * 65536)
+        be yy += 2
+    return 0
+
+func w3Vk(nama string) int
+    if len(nama) == 1
+        be c = ord(nama, 0)
+        if c >= 97 and c <= 122
+            return c - 32
+        if c >= 65 and c <= 90
+            return c
+        if c >= 48 and c <= 57
+            return c
+    if nama == "space"
+        return 32
+    if nama == "enter"
+        return 13
+    if nama == "escape"
+        return 27
+    if nama == "shift"
+        return 16
+    if nama == "up"
+        return 38
+    if nama == "down"
+        return 40
+    if nama == "left"
+        return 37
+    if nama == "right"
+        return 39
+    if nama == "backspace"
+        return 8
+    if nama == "tab"
+        return 9
+    if nama == "ctrl"
+        return 17
+    _lempar("key3d: key " + nama + " not recognized (letters, digits, space, enter, escape, shift, up, down, left, right)")
+    return 0
+
+func running3d() bool
+    be b = w3B()
+    if peek64(b, 48) == 0
+        return false
+    w3Pompa()
+    be ek = peek64(b, 168)
+    if ek != 0 and w3Turun(b, ek)
+        poke64(b, 40, 1)
+    return peek64(b, 40) == 0
+
+func key3d(nama string) bool
+    be b = w3Aman("key3d")
+    return w3Turun(b, w3Vk(nama))
+
+func pressed3d(nama string) bool
+    be b = w3Aman("pressed3d")
+    be vk = w3Vk(nama)
+    be st = peek64(b, 176)
+    if w3Turun(b, vk)
+        be now = w3Now()
+        if peek8(st, vk) == 0
+            poke8(st, vk, 1)
+            poke64(st, 256 + vk * 8, now + 400000)
+            return true
+        if now >= peek64(st, 256 + vk * 8)
+            poke64(st, 256 + vk * 8, now + 40000)
+            return true
+        return false
+    poke8(st, vk, 0)
+    return false
+
+func exitKey3d(nama string) int
+    be b = w3Aman("exitKey3d")
+    if nama == ""
+        poke64(b, 168, 0)
+    else
+        poke64(b, 168, w3Vk(nama))
+    return 0
+
+func fps3d(n double) int
+    be b = w3Aman("fps3d")
+    poke64(b, 120, max(1, int(n)))
+    return 0
+
+func frameTime() double
+    be b = w3Aman("frameTime")
+    return peek(b, 136, "double")
+
+func mouse3d() list int
+    be b = w3Aman("mouse3d")
+    be pt = w3Tetikus(b)
+    be r list int
+    add(r, peek(pt, 0, "int"))
+    add(r, peek(pt, 4, "int"))
+    return r
+
+func click3d() bool
+    be b = w3Aman("click3d")
+    return peek64(b, 152) != 0
+
+func wheel3d() double
+    be b = w3Aman("wheel3d")
+    return peek64(b, 160) / 120.0
+
+func typed3d() string
+    be b = w3Aman("typed3d")
+    be s = asString(peek64(b, 144))
+    be kosong = ""
+    poke64(b, 144, asInt(kosong))
+    return s
+
+func ground3d() list double
+    be b = w3Aman("ground3d")
+    be pt = w3Tetikus(b)
+    be c = peek64(b, 88)
+    w3Basis(b)
+    be nx = (peek(pt, 0, "int") - gD(c, 14)) / gD(c, 14)
+    be ny = (gD(c, 15) - peek(pt, 4, "int")) / gD(c, 15)
+    be th = gD(c, 12)
+    be dx = gD(c, 9) + nx * th * gD(c, 13) * gD(c, 3) + ny * th * gD(c, 6)
+    be dy = gD(c, 10) + nx * th * gD(c, 13) * gD(c, 4) + ny * th * gD(c, 7)
+    be dz = gD(c, 11) + nx * th * gD(c, 13) * gD(c, 5) + ny * th * gD(c, 8)
+    be r list double
+    if dy < 0.0 - 0.000001
+        be t = 0.0 - gD(c, 1) / dy
+        add(r, gD(c, 0) + dx * t)
+        add(r, gD(c, 2) + dz * t)
+    return r
+
+func toScreen3d(x double, y double, z double) list int
+    be b = w3Aman("toScreen3d")
+    be c = peek64(b, 88)
+    w3Basis(b)
+    be dx = x - gD(c, 0)
+    be dy = y - gD(c, 1)
+    be dz = z - gD(c, 2)
+    be cx = dx * gD(c, 3) + dy * gD(c, 4) + dz * gD(c, 5)
+    be cy = dx * gD(c, 6) + dy * gD(c, 7) + dz * gD(c, 8)
+    be cz = dx * gD(c, 9) + dy * gD(c, 10) + dz * gD(c, 11)
+    be r list int
+    if cz < 0.05
+        be cz = 0.05
+    add(r, w3Sx(c, cx, cz))
+    add(r, w3Sy(c, cy, cz))
+    return r
+
+func begin3d_a1(warna string) int
+    return w3Mulai(warna, "")
+
+func begin3d_a2(atas string, bawah string) int
+    return w3Mulai(atas, bawah)
+
+func w3Mulai(atas string, bawah string) int
+    be b = w3Aman("begin3d")
+    if peek64(b, 56) != 0
+        _lempar("begin3d: the previous frame has not been closed with end3d()")
+    be c1 = w3Color("begin3d", atas)
+    be dc = peek64(b, 8)
+    w3Isi(dc, 0, 0, peek64(b, 24), peek64(b, 32), c1)
+    if bawah != ""
+        w3Grad(dc, 0, 0, peek64(b, 24), peek64(b, 32), c1, w3Color("begin3d", bawah))
+    poke64(b, 112, 0)
+    poke64(b, 184, 0)
+    poke64(b, 64, 0)
+    w3Ident(peek64(b, 80))
+    w3Basis(b)
+    poke64(b, 56, 1)
+    return 0
+
+# urut naik kunci poligon (merge sort bawah-atas pada memori mentah); hasil di alamat yang dikembalikan
+func w3Urut(b int, n int) int
+    be a = peek64(b, 288)
+    be bb = peek64(b, 296)
+    be w = 1
+    loop w < n
+        be i = 0
+        loop i < n
+            be mid = min(i + w, n)
+            be hi = min(i + 2 * w, n)
+            be l = i
+            be r = mid
+            be k = i
+            loop k < hi
+                if l < mid and (r >= hi or peek64(a, l * 8) <= peek64(a, r * 8))
+                    poke64(bb, k * 8, peek64(a, l * 8))
+                    be l += 1
+                else
+                    poke64(bb, k * 8, peek64(a, r * 8))
+                    be r += 1
+                be k += 1
+            be i += 2 * w
+        be tmp = a
+        be a = bb
+        be bb = tmp
+        be w = w * 2
+    return a
+
+func l3FT(f string) int
+    return dllFn("libfreetype.so.6", f)
+
+func l3Face() int
+    be b = w3B()
+    if peek64(b, 280) != 0
+        return peek64(b, 280)
+    if peek64(b, 224) == 0 - 1
+        return 0
+    be lib = alloc(16)
+    if dllFn("libfreetype.so.6", "FT_Init_FreeType") == 0 or sx32(callp(l3FT("FT_Init_FreeType"), lib)) != 0
+        poke64(b, 224, 0 - 1)
+        _lempar("3D text: libfreetype.so.6 is needed to draw text (install the freetype package)")
+    poke64(b, 224, peek64(lib, 0))
+    be cand = split("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/dejavu/DejaVuSans.ttf /usr/share/fonts/TTF/DejaVuSans.ttf /usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf /usr/share/fonts/liberation/LiberationSans-Regular.ttf /usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf /usr/share/fonts/noto/NotoSans-Regular.ttf /usr/share/fonts/google-noto/NotoSans-Regular.ttf /usr/share/fonts/TTF/NotoSans-Regular.ttf /usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf /usr/share/fonts/truetype/freefont/FreeSans.ttf")
+    be env = linuxEnv("NERX_FONT")
+    if env != ""
+        be cand = split(env)
+    be face = alloc(16)
+    for p in cand
+        if peek64(b, 280) == 0 and fileExists(p)
+            if sx32(callp(l3FT("FT_New_Face"), peek64(b, 224), cstr(p), 0, face)) == 0
+                poke64(b, 280, peek64(face, 0))
+    if peek64(b, 280) == 0
+        be fc = trim(linuxSh("fc-match -f '%{file}' sans", 1))
+        if fc != "" and fileExists(fc)
+            if sx32(callp(l3FT("FT_New_Face"), peek64(b, 224), cstr(fc), 0, face)) == 0
+                poke64(b, 280, peek64(face, 0))
+    free(lib)
+    free(face)
+    if peek64(b, 280) == 0
+        _lempar("3D text: no font found (install DejaVu Sans or Liberation Sans, or set NERX_FONT=/path/font.ttf)")
+    return peek64(b, 280)
+
+# pilih ukuran huruf (piksel); hasil = face
+func l3Ukur(ukuran int) int
+    be f = l3Face()
+    be u = ukuran
+    if u < 4
+        be u = 4
+    callp(l3FT("FT_Set_Pixel_Sizes"), f, 0, u)
+    return f
+
+# lebar teks dalam piksel
+func l3Lebar(teks string, ukuran int) int
+    be f = l3Ukur(ukuran)
+    be total = 0
+    be i = 0
+    be n = len(teks)
+    loop i < n
+        be c = ord(teks, i)
+        be cp = c
+        be k = 1
+        if c >= 240
+            be cp = (c % 8) * 262144 + (ord(teks, i + 1) % 64) * 4096 + (ord(teks, i + 2) % 64) * 64 + ord(teks, i + 3) % 64
+            be k = 4
+        else if c >= 224
+            be cp = (c % 16) * 4096 + (ord(teks, i + 1) % 64) * 64 + ord(teks, i + 2) % 64
+            be k = 3
+        else if c >= 192
+            be cp = (c % 32) * 64 + ord(teks, i + 1) % 64
+            be k = 2
+        callp(l3FT("FT_Load_Char"), f, cp, 0)
+        be total += idiv(peek64(peek64(f, 152), 128) + 32, 64)
+        be i += k
+    return total
+
+# gambar teks (UTF-8) dengan sudut kiri atas di (x, y); warna = COLORREF
+func l3Tulis(buf int, bw int, bh int, teks string, x int, y int, warna int, ukuran int) int
+    be f = l3Ukur(ukuran)
+    be asc = idiv(peek64(peek64(f, 160), 48) + 63, 64)
+    be src = l3Pix(warna)
+    be pen = x
+    be i = 0
+    be n = len(teks)
+    loop i < n
+        be c = ord(teks, i)
+        be cp = c
+        be k = 1
+        if c >= 240
+            be cp = (c % 8) * 262144 + (ord(teks, i + 1) % 64) * 4096 + (ord(teks, i + 2) % 64) * 64 + ord(teks, i + 3) % 64
+            be k = 4
+        else if c >= 224
+            be cp = (c % 16) * 4096 + (ord(teks, i + 1) % 64) * 64 + ord(teks, i + 2) % 64
+            be k = 3
+        else if c >= 192
+            be cp = (c % 32) * 64 + ord(teks, i + 1) % 64
+            be k = 2
+        callp(l3FT("FT_Load_Char"), f, cp, 4)
+        be g = peek64(f, 152)
+        be rows = peek(g, 152, "int")
+        be wd = peek(g, 156, "int")
+        be pitch = peek(g, 160, "int")
+        be bp = peek64(g, 168)
+        be gx = pen + peek(g, 192, "int")
+        be gy = y + asc - peek(g, 196, "int")
+        if peek8(g, 178) == 2
+            for r in range(rows)
+                be yy = gy + r
+                if yy >= 0 and yy < bh
+                    for q in range(wd)
+                        be xx = gx + q
+                        if xx >= 0 and xx < bw
+                            be a = peek8(bp, r * pitch + q)
+                            if a > 0
+                                be o = (yy * bw + xx) * 4
+                                if a == 255
+                                    poke(buf, o, "int", src)
+                                else
+                                    poke(buf, o, "int", l3Mix(peek(buf, o, "int") % 16777216, src, a))
+        be pen += idiv(peek64(g, 128) + 32, 64)
+        be i += k
+    return 0
+
+# ---------------------------------------------------------------- bagian khusus Linux (X11 + FreeType, digambar sendiri ke buffer piksel)
+func l3X(f string) int
+    return dllFn("libX11.so.6", f)
+
+func w3Now() int
+    be ts = alloc(16)
+    sysCall(228, 1, ts, 0, 0, 0, 0)
+    be r = peek64(ts, 0) * 1000000 + idiv(peek64(ts, 8), 1000)
+    free(ts)
+    return r
+
+# alamat piksel: COLORREF (0x00BBGGRR) -> 0x00RRGGBB
+func l3Pix(c int) int
+    return (c % 256) * 65536 + (idiv(c, 256) % 256) * 256 + idiv(c, 65536) % 256
+
+func l3Mix(dst int, src int, a int) int
+    be dr = idiv(dst, 65536) % 256
+    be dg = idiv(dst, 256) % 256
+    be db = dst % 256
+    be sr = idiv(src, 65536) % 256
+    be sg = idiv(src, 256) % 256
+    be sb = src % 256
+    return (dr + idiv((sr - dr) * a, 255)) * 65536 + (dg + idiv((sg - dg) * a, 255)) * 256 + db + idiv((sb - db) * a, 255)
+
+func l3Rect(buf int, bw int, bh int, x int, y int, w int, h int, px int) int
+    be x0 = x
+    be y0 = y
+    be x1 = x + w
+    be y1 = y + h
+    if x0 < 0
+        be x0 = 0
+    if y0 < 0
+        be y0 = 0
+    if x1 > bw
+        be x1 = bw
+    if y1 > bh
+        be y1 = bh
+    if x1 <= x0 or y1 <= y0
+        return 0
+    be fn = peek64(w3B(), 336)
+    be n = x1 - x0
+    for yy in range(y0, y1)
+        callp(fn, buf + (yy * bw + x0) * 4, px, n)
+    return 0
+
+func l3Titik(buf int, bw int, bh int, x int, y int, px int) int
+    if x >= 0 and y >= 0 and x < bw and y < bh
+        poke(buf, (y * bw + x) * 4, "int", px)
+    return 0
+
+# persegi berwarna COLORREF (alpha diabaikan) di buffer jendela
+func w3Isi(buf int, x int, y int, w int, h int, warna int) int
+    be b = w3B()
+    return l3Rect(buf, peek64(b, 24), peek64(b, 32), x, y, w, h, l3Pix(w3Cr(warna)))
+
+# poligon terisi (rec = catatan poligon), isi per baris dengan aturan genap-ganjil
+func l3Poli(b int, rec int) int
+    be buf = peek64(b, 8)
+    be bw = peek64(b, 24)
+    be bh = peek64(b, 32)
+    be bwd = bw * 1.0
+    be m = peek64(rec, 24)
+    be px = l3Pix(peek64(rec, 16))
+    be ymin = peek64(rec, 40)
+    be ymax = ymin
+    for k in range(m)
+        be yy = peek64(rec, 40 + k * 16)
+        if yy < ymin
+            be ymin = yy
+        if yy > ymax
+            be ymax = yy
+    if ymin < 0
+        be ymin = 0
+    if ymax > bh - 1
+        be ymax = bh - 1
+    be xs = peek64(b, 384)
+    for y in range(ymin, ymax + 1)
+        be n = 0
+        for k in range(m)
+            be k2 = k + 1
+            if k2 == m
+                be k2 = 0
+            be x0 = peek64(rec, 32 + k * 16)
+            be y0 = peek64(rec, 40 + k * 16)
+            be x1 = peek64(rec, 32 + k2 * 16)
+            be y1 = peek64(rec, 40 + k2 * 16)
+            if (y0 <= y and y < y1) or (y1 <= y and y < y0)
+                be xr = x0 + (y - y0) * (x1 - x0) / (y1 - y0) + 0.5
+                if xr < 0.0
+                    be xr = 0.0
+                if xr > bwd
+                    be xr = bwd
+                poke64(xs, n * 8, int(xr))
+                be n += 1
+        # urut naik (penyisipan)
+        for i in range(1, n)
+            be v = peek64(xs, i * 8)
+            be j = i - 1
+            loop j >= 0 and peek64(xs, j * 8) > v
+                poke64(xs, (j + 1) * 8, peek64(xs, j * 8))
+                be j -= 1
+            poke64(xs, (j + 1) * 8, v)
+        be i2 = 0
+        loop i2 + 1 < n
+            be xa = peek64(xs, i2 * 8)
+            be xb = peek64(xs, (i2 + 1) * 8)
+            l3Rect(buf, bw, bh, xa, y, xb - xa, 1, px)
+            be i2 += 2
+    return 0
+
+# lingkaran penuh
+func l3Disk(b int, rec int) int
+    be buf = peek64(b, 8)
+    be bw = peek64(b, 24)
+    be bh = peek64(b, 32)
+    be cx = peek64(rec, 32)
+    be cy = peek64(rec, 40)
+    be r = peek64(rec, 48)
+    be px = l3Pix(peek64(rec, 16))
+    be lo = 0 - r
+    if cy + lo < 0
+        be lo = 0 - cy
+    be hi = r
+    if cy + hi > bh - 1
+        be hi = bh - 1 - cy
+    for dy in range(lo, hi + 1)
+        be half = int(sqrt((r * r - dy * dy) * 1.0) + 0.5)
+        l3Rect(buf, bw, bh, cx - half, cy + dy, 2 * half + 1, 1, px)
+    return 0
+
+# satu sisi pemotongan Liang-Barsky; tb = [t0, t1] (double); hasil 0 kalau garis di luar
+func l3Lb(tb int, p double, q double) int
+    if p == 0.0
+        if q < 0.0
+            return 0
+        return 1
+    be r = q / p
+    if p < 0.0
+        if r > gD(tb, 1)
+            return 0
+        if r > gD(tb, 0)
+            sD(tb, 0, r)
+    else
+        if r < gD(tb, 0)
+            return 0
+        if r < gD(tb, 1)
+            sD(tb, 1, r)
+    return 1
+
+# garis 1 piksel, dipotong ke jendela lalu Bresenham
+func l3Garis(b int, x1 int, y1 int, x2 int, y2 int, px int) int
+    be buf = peek64(b, 8)
+    be bw = peek64(b, 24)
+    be bh = peek64(b, 32)
+    be tb = peek64(b, 392)
+    sD(tb, 0, 0.0)
+    sD(tb, 1, 1.0)
+    be dx = (x2 - x1) * 1.0
+    be dy = (y2 - y1) * 1.0
+    be mx = (bw - 1) * 1.0
+    be my = (bh - 1) * 1.0
+    if l3Lb(tb, 0.0 - dx, x1 * 1.0) == 0
+        return 0
+    if l3Lb(tb, dx, mx - x1) == 0
+        return 0
+    if l3Lb(tb, 0.0 - dy, y1 * 1.0) == 0
+        return 0
+    if l3Lb(tb, dy, my - y1) == 0
+        return 0
+    be ax = int(x1 + gD(tb, 0) * dx + 0.5)
+    be ay = int(y1 + gD(tb, 0) * dy + 0.5)
+    be bx = int(x1 + gD(tb, 1) * dx + 0.5)
+    be by = int(y1 + gD(tb, 1) * dy + 0.5)
+    be ddx = bx - ax
+    if ddx < 0
+        be ddx = 0 - ddx
+    be ddy = by - ay
+    if ddy < 0
+        be ddy = 0 - ddy
+    be sx = 1
+    if ax > bx
+        be sx = 0 - 1
+    be sy = 1
+    if ay > by
+        be sy = 0 - 1
+    be err = ddx - ddy
+    be x = ax
+    be y = ay
+    be lagi = true
+    loop lagi
+        l3Titik(buf, bw, bh, x, y, px)
+        if x == bx and y == by
+            be lagi = false
+        else
+            be e2 = 2 * err
+            if e2 > 0 - ddy
+                be err = err - ddy
+                be x = x + sx
+            if e2 < ddx
+                be err = err + ddx
+                be y = y + sy
+    return 0
+
+# ---------------------------------------------------------------- melukis frame
+func w3Lukis(b int) int
+    be n = peek64(b, 112)
+    be polys = peek64(b, 96)
+    be ka = peek64(b, 288)
+    for i in range(n)
+        poke64(ka, i * 8, (peek64(polys + i * 384, 8) + 1000) * 8192 + i)
+    be urut = w3Urut(b, n)
+    be t = n - 1
+    loop t >= 0
+        be idx = peek64(urut, t * 8) % 8192
+        be rec = polys + idx * 384
+        be jenis = peek64(rec, 0)
+        if jenis == 1
+            l3Garis(b, peek64(rec, 32), peek64(rec, 40), peek64(rec, 48), peek64(rec, 56), l3Pix(peek64(rec, 16)))
+        else if jenis == 0
+            l3Poli(b, rec)
+        else
+            l3Disk(b, rec)
+        be t -= 1
+    return 0
+
+func w3Lukis2D(b int) int
+    be buf = peek64(b, 8)
+    be bw = peek64(b, 24)
+    be bh = peek64(b, 32)
+    be n = peek64(b, 184)
+    be ops = peek64(b, 104)
+    for i in range(n)
+        be o = ops + i * 64
+        be jenis = peek64(o, 0)
+        if jenis == 1
+            if w3Alfa(peek64(o, 40)) > 0
+                w3Isi(buf, peek64(o, 8), peek64(o, 16), peek64(o, 24), peek64(o, 32), peek64(o, 40))
+        else if jenis == 3
+            w3Grad(buf, peek64(o, 8), peek64(o, 16), peek64(o, 24), peek64(o, 32), peek64(o, 40), peek64(o, 48))
+        else
+            be col = peek64(o, 32)
+            if w3Alfa(col) > 0
+                l3Tulis(buf, bw, bh, asString(peek64(o, 40)), peek64(o, 8), peek64(o, 16), w3Cr(col), peek64(o, 24))
+    return 0
+
+func textWidth2d(teks string, ukuran double) int
+    w3Aman("textWidth2d")
+    return l3Lebar(teks, int(ukuran))
+
+# kirim buffer piksel ke jendela
+func l3Tampil(b int) int
+    be dpy = peek64(b, 192)
+    if dpy == 0 or peek64(b, 48) == 0
+        return 0
+    callp(l3X("XPutImage"), dpy, peek64(b, 0), peek64(b, 232), peek64(b, 16), 0, 0, 0, 0, peek64(b, 24), peek64(b, 32))
+    callp(l3X("XFlush"), dpy)
+    return 0
+
+# ---------------------------------------------------------------- jendela dan masukan
+# keysym X11 -> kode tombol Windows (yang dipakai key3d); 0 kalau tidak dikenal
+func l3Vk(ks int) int
+    if ks >= 97 and ks <= 122
+        return ks - 32
+    if (ks >= 65 and ks <= 90) or (ks >= 48 and ks <= 57)
+        return ks
+    if ks == 32
+        return 32
+    if ks == 65361
+        return 37
+    if ks == 65362
+        return 38
+    if ks == 65363
+        return 39
+    if ks == 65364
+        return 40
+    if ks == 65293 or ks == 65421
+        return 13
+    if ks == 65307
+        return 27
+    if ks == 65289 or ks == 65056
+        return 9
+    if ks == 65288
+        return 8
+    if ks == 65505 or ks == 65506
+        return 16
+    if ks == 65507 or ks == 65508
+        return 17
+    return 0
+
+# KeyPress / KeyRelease: simpan status tombol, dan huruf yang diketik
+func l3Key(b int, ev int, tekan bool) int
+    be ks = callp(l3X("XLookupKeysym"), ev, 0)
+    be vk = l3Vk(ks)
+    if vk != 0
+        if tekan
+            poke8(peek64(b, 304), vk, 1)
+        else
+            poke8(peek64(b, 304), vk, 0)
+    if tekan
+        be kb = peek64(b, 400)
+        be nk = sx32(callp(l3X("XLookupString"), ev, kb, 16, 0, 0))
+        if nk == 1
+            be cc = peek8(kb, 0)
+            if cc >= 32 and cc != 127
+                be s = asString(peek64(b, 144))
+                if cc < 128
+                    be s = s + chr(cc)
+                else
+                    be s = s + chr(192 + idiv(cc, 64)) + chr(128 + cc % 64)
+                poke64(b, 144, asInt(s))
+    return 0
+
+func w3Pompa() int
+    be b = w3B()
+    be dpy = peek64(b, 192)
+    if dpy == 0
+        return 0
+    be ev = peek64(b, 200)
+    loop sx32(callp(l3X("XPending"), dpy)) > 0
+        callp(l3X("XNextEvent"), dpy, ev)
+        be t = peek(ev, 0, "int")
+        if t == 12
+            l3Tampil(b)
+        else if t == 33
+            if peek64(ev, 56) == peek64(b, 376)
+                poke64(b, 40, 1)
+        else if t == 2
+            l3Key(b, ev, true)
+        else if t == 3
+            l3Key(b, ev, false)
+        else if t == 4
+            be bt = peek(ev, 84, "int")
+            if bt == 1
+                poke64(b, 152, 1)
+            else if bt == 4
+                poke64(b, 160, peek64(b, 160) + 120)
+            else if bt == 5
+                poke64(b, 160, peek64(b, 160) - 120)
+        else if t == 10
+            for k in range(32)
+                poke64(peek64(b, 304), k * 8, 0)
+    return 0
+
+func open3d(judul string, lebar double, tinggi double) int
+    be b = w3B()
+    if peek64(b, 48) != 0
+        _lempar("open3d: the 3D window is already open")
+    be w = int(lebar)
+    be h = int(tinggi)
+    be dpy = peek64(b, 192)
+    if dpy == 0
+        be dpy = callp(l3X("XOpenDisplay"), 0)
+        if dpy == 0
+            _lempar("open3d: cannot connect to the display (is DISPLAY set and an X server running?)")
+        poke64(b, 192, dpy)
+    be scr = sx32(callp(l3X("XDefaultScreen"), dpy))
+    be root = callp(l3X("XRootWindow"), dpy, scr)
+    be win = callp(l3X("XCreateSimpleWindow"), dpy, root, 100, 100, w, h, 0, 0, 0)
+    if win == 0
+        _lempar("open3d: the 3D window cannot be opened")
+    callp(l3X("Xutf8SetWMProperties"), dpy, win, cstr(judul), cstr(judul), 0, 0, 0, 0, 0)
+    be sh = alloc(128)
+    for k in range(16)
+        poke64(sh, k * 8, 0)
+    poke64(sh, 0, 48)
+    poke(sh, 24, "int", w)
+    poke(sh, 28, "int", h)
+    poke(sh, 32, "int", w)
+    poke(sh, 36, "int", h)
+    callp(l3X("XSetWMNormalHints"), dpy, win, sh)
+    free(sh)
+    be at = alloc(16)
+    poke64(at, 0, callp(l3X("XInternAtom"), dpy, cstr("WM_DELETE_WINDOW"), 0))
+    callp(l3X("XSetWMProtocols"), dpy, win, at, 1)
+    poke64(b, 376, peek64(at, 0))
+    free(at)
+    callp(l3X("XSelectInput"), dpy, win, 2129999)
+    callp(l3X("XkbSetDetectableAutoRepeat"), dpy, 1, 0)
+    be gc = callp(l3X("XCreateGC"), dpy, win, 0, 0)
+    be vis = callp(l3X("XDefaultVisual"), dpy, scr)
+    be depth = sx32(callp(l3X("XDefaultDepth"), dpy, scr))
+    be pix = alloc(w * h * 4 + 16)
+    be img = callp(l3X("XCreateImage"), dpy, vis, depth, 2, 0, pix, w, h, 32, 0)
+    if img == 0
+        _lempar("open3d: cannot create the window image")
+    poke64(b, 0, win)
+    poke64(b, 8, pix)
+    poke64(b, 16, img)
+    poke64(b, 232, gc)
+    poke64(b, 24, w)
+    poke64(b, 32, h)
+    poke64(b, 240, 0)
+    if linuxEnv("NRX3D_HIDDEN") == "1"
+        poke64(b, 240, 1)
+    else
+        callp(l3X("XMapWindow"), dpy, win)
+    callp(l3X("XFlush"), dpy)
+    for k in range(32)
+        poke64(peek64(b, 304), k * 8, 0)
+    w3Isi(pix, 0, 0, w, h, 4278190080)
+    poke64(b, 48, 1)
+    poke64(b, 40, 0)
+    poke64(b, 128, w3Now())
+    w3Basis(b)
+    return 0
+
+func close3d() int
+    be b = w3B()
+    if peek64(b, 48) != 0
+        callp(l3X("XDestroyWindow"), peek64(b, 192), peek64(b, 0))
+        callp(l3X("XFlush"), peek64(b, 192))
+        w3Pompa()
+    poke64(b, 48, 0)
+    poke64(b, 56, 0)
+    poke64(b, 64, 0)
+    poke64(b, 0, 0)
+    return 0
+
+func w3Fokus(b int) bool
+    return true
+
+func w3Turun(b int, vk int) bool
+    return peek8(peek64(b, 304), vk) != 0
+
+func w3Tetikus(b int) int
+    be pt = peek64(b, 248)
+    be q = peek64(b, 352)
+    poke(pt, 0, "int", 0)
+    poke(pt, 4, "int", 0)
+    if peek64(b, 192) != 0 and peek64(b, 0) != 0
+        callp(l3X("XQueryPointer"), peek64(b, 192), peek64(b, 0), q, q + 8, q + 16, q + 20, q + 24, q + 28, q + 32)
+        poke(pt, 0, "int", peek(q, 24, "int"))
+        poke(pt, 4, "int", peek(q, 28, "int"))
+    return pt
+
+# ---------------------------------------------------------------- clipboard (lewat xclip atau wl-clipboard kalau ada; kalau tidak, di dalam program saja)
+func clipboard3d_a0() string
+    be b = w3Aman("clipboard3d")
+    be t = linuxSh("xclip -selection clipboard -o 2>/dev/null || wl-paste -n 2>/dev/null", 1)
+    if t != ""
+        return t
+    return asString(peek64(b, 360))
+
+func clipboard3d_a1(teks string) string
+    be b = w3Aman("clipboard3d")
+    poke64(b, 360, asInt(teks))
+    be fd = sysCall(2, cstr("/tmp/nerx_clip.txt"), 577, 420, 0, 0, 0)
+    if fd >= 0
+        if len(teks) > 0
+            sysCall(1, fd, cstr(teks), len(teks), 0, 0, 0)
+        sysCall(3, fd, 0, 0, 0, 0, 0)
+        linuxSh("xclip -selection clipboard < /tmp/nerx_clip.txt 2>/dev/null || wl-copy < /tmp/nerx_clip.txt 2>/dev/null", 0)
+        sysCall(87, cstr("/tmp/nerx_clip.txt"), 0, 0, 0, 0, 0)
+    return ""
+
+# ---------------------------------------------------------------- screenshot (PNG, dikompres lewat libz)
+func l3PngBlok(fd int, jenis string, data int, n int) int
+    be h = alloc(16)
+    poke8(h, 0, idiv(n, 16777216) % 256)
+    poke8(h, 1, idiv(n, 65536) % 256)
+    poke8(h, 2, idiv(n, 256) % 256)
+    poke8(h, 3, n % 256)
+    for k in range(4)
+        poke8(h, 4 + k, ord(jenis, k))
+    sysCall(1, fd, h, 8, 0, 0, 0)
+    if n > 0
+        sysCall(1, fd, data, n, 0, 0, 0)
+    be fz = dllFn("libz.so.1", "crc32")
+    be crc = callp(fz, 0, h + 4, 4)
+    if n > 0
+        be crc = callp(fz, crc, data, n)
+    be crc = crc % 4294967296
+    poke8(h, 8, idiv(crc, 16777216) % 256)
+    poke8(h, 9, idiv(crc, 65536) % 256)
+    poke8(h, 10, idiv(crc, 256) % 256)
+    poke8(h, 11, crc % 256)
+    sysCall(1, fd, h + 8, 4, 0, 0, 0)
+    free(h)
+    return 0
+
+func screenshot3d(berkas string) int
+    be b = w3Aman("screenshot3d")
+    if dllFn("libz.so.1", "compress") == 0
+        _lempar("screenshot3d: libz.so.1 is needed (install zlib)")
+    be w = peek64(b, 24)
+    be h = peek64(b, 32)
+    be pix = peek64(b, 8)
+    be rn = h * (w * 3 + 1)
+    be raw = alloc(rn + 16)
+    for y in range(h)
+        be o = y * (w * 3 + 1)
+        poke8(raw, o, 0)
+        for x in range(w)
+            be c = peek(pix, (y * w + x) * 4, "int") % 16777216
+            poke8(raw, o + 1 + x * 3, idiv(c, 65536) % 256)
+            poke8(raw, o + 2 + x * 3, idiv(c, 256) % 256)
+            poke8(raw, o + 3 + x * 3, c % 256)
+    be cap = rn + idiv(rn, 1000) + 1024
+    be zb = alloc(cap)
+    be zl = alloc(8)
+    poke64(zl, 0, cap)
+    callp(dllFn("libz.so.1", "compress"), zb, zl, raw, rn)
+    be fd = sysCall(2, cstr(berkas), 577, 420, 0, 0, 0)
+    if fd >= 0
+        be sig = alloc(16)
+        be sg = split("137 80 78 71 13 10 26 10")
+        for k in range(8)
+            poke8(sig, k, int(sg[k]))
+        sysCall(1, fd, sig, 8, 0, 0, 0)
+        be ih = alloc(16)
+        poke8(ih, 0, idiv(w, 16777216) % 256)
+        poke8(ih, 1, idiv(w, 65536) % 256)
+        poke8(ih, 2, idiv(w, 256) % 256)
+        poke8(ih, 3, w % 256)
+        poke8(ih, 4, idiv(h, 16777216) % 256)
+        poke8(ih, 5, idiv(h, 65536) % 256)
+        poke8(ih, 6, idiv(h, 256) % 256)
+        poke8(ih, 7, h % 256)
+        poke8(ih, 8, 8)
+        poke8(ih, 9, 2)
+        poke8(ih, 10, 0)
+        poke8(ih, 11, 0)
+        poke8(ih, 12, 0)
+        l3PngBlok(fd, "IHDR", ih, 13)
+        l3PngBlok(fd, "IDAT", zb, peek64(zl, 0))
+        l3PngBlok(fd, "IEND", 0, 0)
+        sysCall(3, fd, 0, 0, 0, 0, 0)
+        free(sig)
+        free(ih)
+    free(raw)
+    free(zb)
+    free(zl)
+    return 0
+
+# ---------------------------------------------------------------- akhir frame
+func end3d() int
+    be b = w3Aman("end3d")
+    if peek64(b, 56) == 0
+        _lempar("end3d: there is no begin3d(color) yet")
+    if peek64(b, 64) != 0
+        _lempar("end3d: push3d has not been closed with pop3d")
+    w3Lukis(b)
+    w3Lukis2D(b)
+    l3Tampil(b)
+    poke64(b, 56, 0)
+    poke64(b, 152, 0)
+    poke64(b, 160, 0)
+    w3Pompa()
+    be target = idiv(1000000, peek64(b, 120))
+    be now = w3Now()
+    loop now - peek64(b, 128) < target
+        if target - (now - peek64(b, 128)) > 1500
+            linuxTidur(1)
+        be now = w3Now()
+    poke(b, 136, "double", (now - peek64(b, 128)) / 1000000.0)
+    poke64(b, 128, now)
+    return 0
+
+# ---------------------------------------------------------------- untuk uji: kejadian X11 sungguhan lewat XSendEvent
+func t3Kirim(tipe int, x int, y int, kode int, mask int) int
+    be b = w3B()
+    be ev = alloc(256)
+    for k in range(32)
+        poke64(ev, k * 8, 0)
+    poke(ev, 0, "int", tipe)
+    poke64(ev, 24, peek64(b, 192))
+    poke64(ev, 32, peek64(b, 0))
+    poke(ev, 64, "int", x)
+    poke(ev, 68, "int", y)
+    poke(ev, 84, "int", kode)
+    poke(ev, 88, "int", 1)
+    callp(l3X("XSendEvent"), peek64(b, 192), peek64(b, 0), 0, mask, ev)
+    callp(l3X("XFlush"), peek64(b, 192))
+    free(ev)
+    return 0
+
+# tekan satu tombol (keysym X11); lepas = 1 untuk melepas
+func t3Key(ks int, lepas int) int
+    be b = w3B()
+    be kc = sx32(callp(l3X("XKeysymToKeycode"), peek64(b, 192), ks))
+    if lepas == 0
+        t3Kirim(2, 0, 0, kc, 1)
+    else
+        t3Kirim(3, 0, 0, kc, 2)
+    return 0
+
+func t3Klik() int
+    t3Kirim(4, 5, 5, 1, 4)
+    t3Kirim(5, 5, 5, 1, 8)
+    return 0
+
+func t3Roda(naik int) int
+    t3Kirim(4, 5, 5, 4 + naik, 4)
+    return 0

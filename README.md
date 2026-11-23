@@ -88,8 +88,7 @@ are kept in [history\](history/README.md).
 
 Nerx is an early version. Expect bugs, and please report them.
 
-- Windows 10/11 and Linux x86-64 (glibc). No macOS yet. On Linux the 3D
-  library is not available yet; the window library works through X11; ffi and the other libraries work (some need
+- Windows 10/11 and Linux x86-64 (glibc). No macOS yet. On Linux every library works; the window library works through X11; ffi and the other libraries work (some need
   `libsqlite3` or `libcurl`).
 - Recursive function calls are slower than loops (about 4x slower than an
   optimizing native compiler on a naive Fibonacci).

@@ -1296,7 +1296,7 @@ More text functions, assert, test, check, trace and sockets
   nrx_big and nrx_json becomes a dynamic ELF (needs glibc: libc.so.6 and /lib64/ld-linux-x86-64.so.2); other programs stay
   static with no dependencies. ffi on Linux: ffi "libc.so.6" ( func getpid() int ). Working now: nrx_thread (pthread),
   nrx_net (sockets), nrx_db (needs libsqlite3.so.0), nrx_http (needs libcurl.so.4; also gives https), nrx_console and
-  nrx_keyboard (terminal; keys are read raw, no key-release events). Still Windows only: nrx_3d.
+  nrx_keyboard (terminal; keys are read raw, no key-release events). Every library now works on Linux.
 
   Linux, window: nrx_window works on Linux through X11 (also Wayland via XWayland). It needs libX11.so.6 and libfreetype.so.6,
   a TrueType font (DejaVu Sans, Liberation Sans, Noto Sans or Ubuntu; or set NERX_FONT=/path/font.ttf), and for images
@@ -1306,3 +1306,8 @@ More text functions, assert, test, check, trace and sockets
   Linux, sound: nrx_sound works on Linux through the native PulseAudio protocol (PulseAudio, PipeWire and WSLg; no extra library).
   WAV (PCM 8/16/24/32 bit or float, mono/stereo) is decoded by nerx itself; MP3 needs libmpg123.so.0 (package libmpg123-0). Each sound
   plays on its own thread; playMusic loops until stopMusic. With no sound server, sound is silent (no error).
+
+  Linux, 3D: nrx_3d works on Linux with the same software renderer (drawn into a pixel buffer, shown through X11). It needs
+  libX11.so.6 and libfreetype.so.6 (fonts as in nrx_window); screenshot3d needs libz.so.1. Lines, polygons, circles and 2D text look
+  like the Windows result. clipboard3d uses xclip or wl-clipboard when installed; otherwise the text only lives inside the program.
+  The environment variable NRX3D_HIDDEN=1 opens the window without showing it (for automated tests).

@@ -1283,7 +1283,7 @@ Fungsi teks tambahan, assert, test, check, trace, dan socket
   dan nrx_json menjadi ELF dinamis (butuh glibc: libc.so.6 dan /lib64/ld-linux-x86-64.so.2); program lain tetap statis tanpa
   dependensi. ffi di Linux: ffi "libc.so.6" ( func getpid() int ). Sudah jalan: nrx_thread (pthread), nrx_net (soket),
   nrx_db (butuh libsqlite3.so.0), nrx_http (butuh libcurl.so.4; sekaligus https), nrx_console dan nrx_keyboard (terminal;
-  tombol dibaca mentah, tanpa kejadian tombol dilepas). Masih khusus Windows: nrx_3d.
+  tombol dibaca mentah, tanpa kejadian tombol dilepas). Semua library sekarang jalan di Linux.
 
   Linux, window: nrx_window jalan di Linux lewat X11 (juga Wayland lewat XWayland). Butuh libX11.so.6 dan libfreetype.so.6,
   satu font TrueType (DejaVu Sans, Liberation Sans, Noto Sans, atau Ubuntu; atau isi NERX_FONT=/jalur/font.ttf), dan untuk gambar
@@ -1293,3 +1293,8 @@ Fungsi teks tambahan, assert, test, check, trace, dan socket
   Linux, sound: nrx_sound jalan di Linux lewat protokol PulseAudio asli (PulseAudio, PipeWire, dan WSLg; tanpa library tambahan).
   WAV (PCM 8/16/24/32 bit atau float, mono/stereo) dibaca sendiri; MP3 butuh libmpg123.so.0 (paket libmpg123-0). Tiap suara
   diputar di thread sendiri; playMusic mengulang tanpa henti sampai stopMusic. Tanpa server suara, suara diam saja (tanpa galat).
+
+  Linux, 3D: nrx_3d jalan di Linux dengan renderer perangkat lunak yang sama (digambar ke buffer piksel, tampil lewat X11). Butuh
+  libX11.so.6 dan libfreetype.so.6 (font seperti nrx_window); screenshot3d butuh libz.so.1. Garis, poligon, lingkaran, dan teks 2D mirip
+  hasil di Windows. clipboard3d memakai xclip atau wl-clipboard kalau terpasang; kalau tidak, isinya hanya berlaku di dalam program.
+  Variabel lingkungan NRX3D_HIDDEN=1 membuka window tanpa menampilkannya (untuk uji otomatis).
