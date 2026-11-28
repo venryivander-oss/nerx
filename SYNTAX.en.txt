@@ -1213,11 +1213,15 @@ UEFI x86-64 program.
   A CPU exception prints its name, the instruction address (and for a page
   fault the memory address) and halts. Address 0 is not mapped, so a null
   pointer gives a page fault. Without kMulai() UEFI boot services stay on.
-- lib nrx_disk (with nrx_kernel, after kMulai()): reads a SATA (AHCI) disk.
+- lib nrx_disk (with nrx_kernel, after kMulai()): reads and writes a SATA disk.
   kDisk() finds it (false if it cannot), kLs(path) lists a folder,
   kAdaFile(path), kBacaFile(path) returns the content as text, kCat(path)
   prints it, kDaftar(path, names, sizes) fills two lists with a folder.
-  Read only; FAT16 starting at the first sector (no partition
+  Writing: kTulisFile(path, content), kBuatFolder(path), kHapus(path) (a file
+  or an empty folder), kGantiNama(path, newName), kSalin(from, to), kAda(path);
+  when one returns false, kGalatDisk() says why. File dates are left empty, and
+  losing power in the middle of a write can leave the disk inconsistent.
+  FAT16 starting at the first sector (no partition
   table), 8.3 names only. A real PC disk is usually partitioned, so this does
   not read it yet.
 - lib nrx_wm (with nrx_kernel and nrx_disk, after kMulai() and kDisk()): a small
@@ -1229,7 +1233,10 @@ UEFI x86-64 program.
   or 32 bit BMP; WALL.BMP in the root folder is used automatically).
   Mouse: drag a title to move, the bottom right corner to resize, ^ switches
   floating / tiling, x closes. Bar: workspaces, Term and Files buttons, free
-  memory, clock. File manager: click selects, double click opens.
+  memory, clock. File manager: click selects, double click opens; buttons New
+  (folder), Ren, Copy, Cut, Paste, Del (or Ctrl+N, F2, Ctrl+C, Ctrl+X, Ctrl+V,
+  Delete). Copy / Cut work on files only. wRefresh() reloads it after your own
+  program changed the disk.
   With Alt held: Enter tiled terminal, E file manager, Space floating / tiling,
   V / B next pane below / beside, H J K L or arrows move focus (+Shift moves a
   floating window), Shift+Q close, F full screen, 1-4 workspaces, left mouse

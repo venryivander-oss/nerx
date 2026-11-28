@@ -3,6 +3,31 @@ lib nrx_kernel
 lib nrx_disk
 lib nrx_wm
 
+# perintah yang mengubah isi disk: write FILE teks, rm PATH, mkdir PATH, ren PATH NAMA, cp ASAL TUJUAN
+func ubahDisk(kata list string)
+    be ok = false
+    if kata[0] == "write" and len(kata) >= 3
+        be isi = ""
+        for i in range(2, len(kata))
+            if i > 2
+                be isi = isi + " "
+            be isi = isi + kata[i]
+        be ok = kTulisFile(kata[1], isi + "\n")
+    else if kata[0] == "rm" and len(kata) == 2
+        be ok = kHapus(kata[1])
+    else if kata[0] == "mkdir" and len(kata) == 2
+        be ok = kBuatFolder(kata[1])
+    else if kata[0] == "ren" and len(kata) == 3
+        be ok = kGantiNama(kata[1], kata[2])
+    else if kata[0] == "cp" and len(kata) == 3
+        be ok = kSalin(kata[1], kata[2])
+    else
+        print "cara pakai: write FILE teks | rm PATH | mkdir PATH | ren PATH NAMA | cp ASAL TUJUAN"
+        return
+    if not ok
+        print "gagal: " kGalatDisk()
+    wRefresh()
+
 kMulai()
 be adaDisk = kDisk()
 wMulai("nerx> ")
@@ -10,7 +35,8 @@ loop true
     be p = wBaris()
     options p
         option "help"
-            print "help halo uptime mem ls cat files wall clear reboot shutdown"
+            print "help halo uptime mem files wall clear reboot shutdown"
+            print "ls cat write rm mkdir ren cp"
             print "Alt+Enter    terminal baru (tiling)"
             print "Alt+E        file manager"
             print "Alt+Space    floating / tiling"
@@ -38,6 +64,8 @@ loop true
                 kLs(trim(slice(p, 2)))
             else if startsWith(p, "cat ")
                 kCat(trim(slice(p, 4)))
+            else if startsWith(p, "write ") or startsWith(p, "rm ") or startsWith(p, "mkdir ") or startsWith(p, "ren ") or startsWith(p, "cp ")
+                ubahDisk(split(p, " "))
             else if startsWith(p, "wall ")
                 if not wWallpaper(trim(slice(p, 5)))
                     print "wall: butuh file BMP 24 atau 32 bit"

@@ -5,6 +5,7 @@
 #   wBersih()         kosongkan terminal tempat perintah dijalankan
 #   wWallpaper(path)  ganti wallpaper dari file BMP di disk; false kalau tidak bisa
 #   wFiles()          buka file manager
+#   wRefresh()        baca ulang isi file manager sesudah program mengubah disk
 # Tombol (tahan Alt):
 #   Enter             terminal tiling      E             file manager
 #   Space             floating / tiling    F             layar penuh
@@ -14,6 +15,7 @@
 #   geser dengan mouse (tombol kiri)       pindahkan jendela dari mana saja
 # Mouse: geser judul untuk memindahkan, sudut kanan bawah untuk ukuran, tombol ^ dan x di judul.
 # File manager: klik memilih, klik dua kali membuka; panah, Enter, Backspace juga bisa.
+# Tombol New (folder), Ren, Copy, Cut, Paste, Del; atau Ctrl+N, F2, Ctrl+C, Ctrl+X, Ctrl+V, Delete.
 #
 # Status di slot tersembunyi 5: 0 workspace, 8.. akar pohon 4 workspace, 40.. jendela fokus,
 # 72.. layar penuh, 104 terminal keluaran, 112 prompt, 120 perlu prompt, 128 perlu gambar ulang,
@@ -23,13 +25,16 @@
 # 288 baca kejadian, 296 antrean kejadian (32 x 24 byte), 304 jenis geser (1 pindah, 2 ukuran,
 # 3 menunggu lepas dari tiling), 312 jendela yang digeser, 320/328 selisih geser,
 # 336/344 posisi kursor di layar, 352 waktu klik, 360 baris klik, 368 jendela klik,
-# 376 hitungan jendela baru, 384 folder di sidebar, 392 lebar layar, 400 tinggi layar
+# 376 hitungan jendela baru, 384 folder di sidebar, 392 lebar layar, 400 tinggi layar,
+# 408 path di clipboard, 416 clipboard hasil Cut, 424 Ctrl
 # Node pohon: 0 jenis (0 daun, 1 berdampingan, 2 bertumpuk), 8 anak a, 16 anak b, 24 induk, 32 jendela
 # Jendela: 0 teks terminal (200 baris x 160), 8 baris terakhir, 16 kolom kursor, 24 ketikan,
 # 32 panjangnya, 40 x, 48 y, 56 lebar, 64 tinggi, 72 kolom, 80 baris, 88 judul,
 # 96 jenis (0 terminal, 1 file, 2 teks, 3 gambar), 104 floating, 112/120/128/136 kotak floating,
 # 144 path, 152 nama-nama, 160 ukuran-ukuran, 168 pilihan, 176 gulir, 184 baris-baris teks,
 # 192 piksel gambar, 200/208 lebar/tinggi gambar
+# Khusus file manager: 24/32 nama yang sedang diketik, 200 mode (1 folder baru, 2 ganti nama,
+# 3 tanya hapus), 208 pesan di baris bawah
 
 # ---- menggambar ke buffer di RAM
 func wLebar() int
@@ -168,6 +173,9 @@ func wJendelaBaru(jenis int, judul string) int
     if jenis == 0
         poke64(p, 0, alloc(32000))
         poke64(p, 24, alloc(160))
+    if jenis == 1
+        poke64(p, 24, alloc(16))
+        poke64(p, 208, asInt(""))
     return p
 
 func wSel(p int, baris int, kolom int) int
@@ -202,8 +210,8 @@ func wAtur(p int, x int, y int, w int, h int)
 func wJepit(p int)
     be w = peek64(p, 128)
     be h = peek64(p, 136)
-    if w < 240
-        be w = 240
+    if w < 270
+        be w = 270
     if w > wLebar()
         be w = wLebar()
     if h < 140
@@ -405,6 +413,8 @@ func wTutup(p int)
     if peek64(p, 96) == 0
         free(peek64(p, 0))
         free(peek64(p, 24))
+    if peek64(p, 96) == 1
+        free(peek64(p, 24))
     if peek64(p, 96) == 3
         free(peek64(p, 192))
     free(p)
@@ -525,8 +535,14 @@ func wMuat(p int)
     loop len(ukuran) > 0
         takeLast(ukuran)
     if _gget(6) != 0
-        kDaftar(path, nama, ukuran)
+        if not kDaftar(path, nama, ukuran)
+            # foldernya sudah tidak ada: kembali ke folder utama
+            be path = ""
+            poke64(p, 144, asInt(path))
+            kDaftar(path, nama, ukuran)
     poke64(p, 88, asInt("Files - /" + path))
+    poke64(p, 200, 0)
+    poke64(p, 208, asInt(""))
     poke64(p, 168, 0)
     poke64(p, 176, 0)
     poke64(st, 360, 0 - 1)
@@ -605,7 +621,7 @@ func wBukaEntri(p int, i int)
         wLihat(satu)
 
 func wBarisTampil(p int) int
-    be n = idiv(peek64(p, 64) - 66, 20)
+    be n = idiv(peek64(p, 64) - 86, 20)
     if n < 1
         return 1
     return n
@@ -628,14 +644,252 @@ func wPilih(p int, i int)
         poke64(p, 176, i - wBarisTampil(p) + 1)
     poke64(_gget(5), 128, 1)
 
+# ---- mengubah isi disk dari file manager
+func wGabung(folder string, nama string) string
+    if folder == ""
+        return nama
+    return folder + "/" + nama
+
+# daftar folder utama untuk sidebar
+func wAkar()
+    be st = _gget(5)
+    be akar = asListS(peek64(st, 384))
+    loop len(akar) > 0
+        takeLast(akar)
+    if _gget(6) == 0
+        return
+    be nama list string
+    be ukuran list int
+    kDaftar("", nama, ukuran)
+    for n in nama
+        if endsWith(n, "/")
+            add(akar, substr(n, 0, len(n) - 1))
+
+# baca ulang semua file manager di semua workspace; pilihannya dipertahankan
+func wRefresh()
+    be st = _gget(5)
+    wAkar()
+    be semua list int
+    for i in range(4)
+        wDaun(peek64(st, 8 + i * 8), semua)
+        be f = asListI(peek64(st, 176 + i * 8))
+        for q in f
+            add(semua, q)
+    for p in semua
+        if peek64(p, 96) == 1
+            be pilih = peek64(p, 168)
+            be geser = peek64(p, 176)
+            wMuat(p)
+            poke64(p, 176, geser)
+            wPilih(p, pilih)
+    delete semua
+    poke64(st, 128, 1)
+
+func wPesan(p int, pesan string)
+    poke64(p, 208, asInt(pesan))
+    poke64(_gget(5), 128, 1)
+
+# path entri yang dipilih ("" kalau folder kosong)
+func wPathPilih(p int) string
+    be nama = wNama(p)
+    be i = peek64(p, 168)
+    if i < 0 or i >= len(nama)
+        return ""
+    be satu = nama[i]
+    if endsWith(satu, "/")
+        be satu = substr(satu, 0, len(satu) - 1)
+    return wGabung(asString(peek64(p, 144)), satu)
+
+func wFolderPilih(p int) bool
+    be nama = wNama(p)
+    return endsWith(nama[peek64(p, 168)], "/")
+
+# teks yang sedang diketik di baris bawah
+func wIsian(p int) string
+    be hasil = ""
+    for i in range(peek64(p, 32))
+        be hasil = hasil + chr(peek8(peek64(p, 24), i))
+    return hasil
+
+# nama untuk hasil tempel: kalau sudah ada, jadi NAMA~1, NAMA~2, ...
+func wNamaBebas(folder string, nama string) string
+    if not kAda(wGabung(folder, nama))
+        return wGabung(folder, nama)
+    be bagian = split(nama, ".")
+    be pokok = bagian[0]
+    if len(pokok) > 6
+        be pokok = substr(pokok, 0, 6)
+    be akhiran = ""
+    if len(bagian) > 1
+        be akhiran = "." + bagian[1]
+    for i in range(1, 10)
+        be calon = wGabung(folder, pokok + "~" + chr(48 + i) + akhiran)
+        if not kAda(calon)
+            return calon
+    return ""
+
+func wTempel(p int)
+    be st = _gget(5)
+    if peek64(st, 408) == 0
+        wPesan(p, "nothing to paste")
+        return
+    be asal = asString(peek64(st, 408))
+    be folder = asString(peek64(p, 144))
+    be bagian = split(asal, "/")
+    be nama = bagian[len(bagian) - 1]
+    be pindah = peek64(st, 416) == 1
+    if pindah and wGabung(folder, nama) == asal
+        wPesan(p, "already in this folder")
+        return
+    be tujuan = wNamaBebas(folder, nama)
+    if tujuan == ""
+        wPesan(p, "too many copies of that name")
+        return
+    if not kSalin(asal, tujuan)
+        wPesan(p, "paste failed: " + kGalatDisk())
+        return
+    be pesan = "pasted " + nama
+    if pindah
+        # file asal baru dihapus sesudah salinannya jadi
+        if kHapus(asal)
+            be pesan = "moved " + nama
+            poke64(st, 408, 0)
+        else
+            be pesan = "copied, but the original stays: " + kGalatDisk()
+    wRefresh()
+    wPesan(p, pesan)
+
+# jalankan yang diketik di baris bawah (Enter)
+func wSelesaiIsi(p int)
+    be mode = peek64(p, 200)
+    be pesan = ""
+    if mode == 3
+        be path = wPathPilih(p)
+        if kHapus(path)
+            be pesan = "deleted " + path
+        else
+            be pesan = "delete failed: " + kGalatDisk()
+    else
+        be isian = wIsian(p)
+        if isian == ""
+            poke64(p, 200, 0)
+            poke64(_gget(5), 128, 1)
+            return
+        if mode == 1
+            if kBuatFolder(wGabung(asString(peek64(p, 144)), isian))
+                be pesan = "created " + isian
+            else
+                be pesan = "new folder failed: " + kGalatDisk()
+        else
+            if kGantiNama(wPathPilih(p), isian)
+                be pesan = "renamed to " + isian
+            else
+                be pesan = "rename failed: " + kGalatDisk()
+    poke64(p, 200, 0)
+    wRefresh()
+    wPesan(p, pesan)
+
+# tombol toolbar: 0 Up, 1 New, 2 Ren, 3 Copy, 4 Cut, 5 Paste, 6 Del
+func wTombol(i int) string
+    options i
+        option 0
+            return "Up"
+        option 1
+            return "New"
+        option 2
+            return "Ren"
+        option 3
+            return "Copy"
+        option 4
+            return "Cut"
+        option 5
+            return "Paste"
+        else
+            return "Del"
+
+func wTombolKiri(i int) int
+    be x = 2
+    for k in range(i)
+        be x += len(wTombol(k)) * 8 + 10
+    return x
+
+func wAksi(p int, i int)
+    be st = _gget(5)
+    if _gget(6) == 0
+        wPesan(p, "no disk")
+        return
+    if i == 6 and peek64(p, 200) == 3
+        wSelesaiIsi(p)                   # klik Del kedua kali = ya
+        return
+    poke64(p, 200, 0)
+    wPesan(p, "")
+    if i == 0
+        wNaik(p)
+    else if i == 1
+        poke64(p, 200, 1)
+        poke64(p, 32, 0)
+    else if i == 5
+        wTempel(p)
+    else if wPathPilih(p) == ""
+        wPesan(p, "nothing selected")
+    else if i == 2
+        # nama lama jadi isian awal
+        be nama = wNama(p)
+        be satu = nama[peek64(p, 168)]
+        be n = len(satu)
+        if wFolderPilih(p)
+            be n -= 1
+        _copy(peek64(p, 24), asInt(satu) + 8, n)
+        poke64(p, 32, n)
+        poke64(p, 200, 2)
+    else if i == 3 or i == 4
+        if wFolderPilih(p)
+            wPesan(p, "only files can be copied")
+        else
+            poke64(st, 408, asInt(wPathPilih(p)))
+            poke64(st, 416, i - 3)
+            if i == 3
+                wPesan(p, "copy: " + wPathPilih(p))
+            else
+                wPesan(p, "cut: " + wPathPilih(p))
+    else
+        poke64(p, 200, 3)
+
+# tombol keyboard saat baris bawah sedang dipakai
+func wKetikIsi(p int, sc int)
+    be st = _gget(5)
+    poke64(st, 128, 1)
+    if sc == 1
+        poke64(p, 200, 0)
+    else if sc == 28
+        wSelesaiIsi(p)
+    else if peek64(p, 200) != 3
+        be n = peek64(p, 32)
+        if sc == 14
+            if n > 0
+                poke64(p, 32, n - 1)
+        else if sc < 58
+            be tabel = "..1234567890-=..qwertyuiop[]..asdfghjkl;'`.\\zxcvbnm,./.*. "
+            if peek64(st, 152) == 1
+                be tabel = "..!@#$%^&*()_+..QWERTYUIOP{}..ASDFGHJKL:\"~.|ZXCVBNM<>?.*. "
+            be c = ord(tabel, sc)
+            if c >= 97 and c <= 122
+                be c -= 32                   # nama di disk selalu huruf besar
+            if (c != 46 or sc == 52) and c != 32 and n < 12
+                poke8(peek64(p, 24), n, c)
+                poke64(p, 32, n + 1)
+
 # klik di isi file manager; rx, ry dihitung dari pojok jendela
 func wKlikFiles(p int, rx int, ry int)
     be st = _gget(5)
-    # toolbar: tombol Up
+    # toolbar
     if ry < 44
-        if rx < 40
-            wNaik(p)
+        for i in range(7)
+            if rx >= wTombolKiri(i) + 2 and rx < wTombolKiri(i) + len(wTombol(i)) * 8 + 10
+                wAksi(p, i)
         return
+    poke64(p, 200, 0)
+    poke64(st, 128, 1)
     be sisi = wLebarSisi(p)
     if rx < sisi
         be i = idiv(ry - 48, 20)
@@ -694,10 +948,12 @@ func wGambarFiles(p int)
     be w = peek64(p, 56) - 4
     be h = peek64(p, 64) - 24
     wKotak(x, y, w, 22, 2763306)
-    wKotak(x + 4, y + 2, 30, 18, 4473924)
-    wTeks("Up", x + 11, y + 2, 16777215, 2)
-    wTeks("/", x + 42, y + 2, 11184810, 1)
-    wTeks(asString(peek64(p, 144)), x + 50, y + 2, 14540253, idiv(w - 56, 8))
+    for i in range(7)
+        be tx = wTombolKiri(i)
+        be tw = len(wTombol(i)) * 8 + 8
+        if tx + tw <= w
+            wKotak(x + tx, y + 2, tw, 18, 4473924)
+            wTeks(wTombol(i), x + tx + 4, y + 2, 16777215, 5)
     be sisi = wLebarSisi(p) - 2
     if sisi > 0
         wKotak(x, y + 22, sisi, h - 22, 1710618)
@@ -705,7 +961,7 @@ func wGambarFiles(p int)
         wTeks("Disk", x + 26, y + 26, 14540253, 10)
         be akar = asListS(peek64(st, 384))
         for i in range(len(akar))
-            if 46 + i * 20 + 20 <= h
+            if 46 + i * 20 + 40 <= h
                 wIkon(x + 14, y + 49 + i * 20, true)
                 wTeks(akar[i], x + 34, y + 46 + i * 20, 12303291, 9)
     else
@@ -740,6 +996,25 @@ func wGambarFiles(p int)
             if not folder
                 be n = ukuran[i]
                 wAngka(n, lx + lw - 12 - wDigit(n) * 8, by, 11184810)
+    # baris bawah: isian nama, pertanyaan hapus, atau pesan
+    be by = y + h - 20
+    be mode = peek64(p, 200)
+    be maks = idiv(w - 12, 8)
+    wKotak(x, by, w, 20, 2236962)
+    if mode == 1 or mode == 2
+        be awal = x + 6 + 8 * 12
+        if mode == 1
+            wTeks("New folder:", x + 6, by, 16777215, maks)
+        else
+            wTeks("Rename to:", x + 6, by, 16777215, maks)
+        be n = peek64(p, 32)
+        for i in range(n)
+            wHuruf(peek8(peek64(p, 24), i), awal + i * 8, by, 16777215)
+        wKotak(awal + n * 8, by + 2, 8, 16, 13421772)
+    else if mode == 3
+        wTeks("Delete the selected item? Enter=yes Esc=no", x + 6, by, 16766720, maks)
+    else
+        wTeks(asString(peek64(p, 208)), x + 6, by, 11184810, maks)
 
 func wGambarTeks(p int)
     be baris = asListS(peek64(p, 184))
@@ -1178,11 +1453,27 @@ func wPerintah(sc int)
 # tombol untuk file manager dan penampil
 func wTombolLain(p int, sc int)
     be jenis = peek64(p, 96)
+    if jenis == 1 and peek64(p, 200) != 0
+        wKetikIsi(p, sc)
+        return
     if sc == 1
         wTutup(p)
         return
     if jenis == 1
-        if sc == 72
+        be ctrl = peek64(_gget(5), 424) == 1
+        if ctrl and sc == 49
+            wAksi(p, 1)
+        else if sc == 60
+            wAksi(p, 2)
+        else if ctrl and sc == 46
+            wAksi(p, 3)
+        else if ctrl and sc == 45
+            wAksi(p, 4)
+        else if ctrl and sc == 47
+            wAksi(p, 5)
+        else if sc == 83
+            wAksi(p, 6)
+        else if sc == 72
             wPilih(p, peek64(p, 168) - 1)
         else if sc == 80
             wPilih(p, peek64(p, 168) + 1)
@@ -1252,14 +1543,8 @@ func wMulai(prompt string)
 
     # folder di folder utama, untuk sidebar file manager
     be akar list string
-    if _gget(6) != 0
-        be nama list string
-        be ukuran list int
-        kDaftar("", nama, ukuran)
-        for n in nama
-            if endsWith(n, "/")
-                add(akar, substr(n, 0, len(n) - 1))
     poke64(st, 384, asInt(akar))
+    wAkar()
 
     wGradasi()
     wWallpaper("WALL.BMP")
@@ -1318,6 +1603,10 @@ func wBaris() string
                 poke64(st, 152, 1)
             else if sc == 170 or sc == 182
                 poke64(st, 152, 0)
+            else if sc == 29
+                poke64(st, 424, 1)
+            else if sc == 157
+                poke64(st, 424, 0)
             else if sc < 128 and peek64(st, 144) == 1
                 wPerintah(sc)
             else if p != 0 and sc < 128

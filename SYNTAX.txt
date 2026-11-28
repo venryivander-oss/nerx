@@ -1200,11 +1200,15 @@ program UEFI x86-64.
   exception mencetak namanya, alamat instruksi (untuk page fault juga alamat
   memorinya) lalu berhenti. Alamat 0 tidak dipetakan, jadi pointer kosong
   menghasilkan page fault. Tanpa kMulai() boot services UEFI masih aktif.
-- lib nrx_disk (bersama nrx_kernel, sesudah kMulai()): membaca disk SATA
+- lib nrx_disk (bersama nrx_kernel, sesudah kMulai()): baca dan tulis disk SATA
   (AHCI). kDisk() mencari disk (false kalau tidak bisa), kLs(path) isi folder,
   kAdaFile(path), kBacaFile(path) isi file sebagai teks, kCat(path) tampilkan,
   kDaftar(path, nama, ukuran) isi folder ke dua list.
-  Hanya baca; FAT16 mulai dari sektor pertama (tanpa tabel partisi), nama 8.3.
+  Menulis: kTulisFile(path, isi), kBuatFolder(path), kHapus(path) (file atau
+  folder kosong), kGantiNama(path, namaBaru), kSalin(asal, tujuan), kAda(path);
+  kalau mengembalikan false, alasannya di kGalatDisk(). Tanggal file tidak diisi,
+  dan mati listrik di tengah penulisan bisa meninggalkan disk tidak rapi.
+  FAT16 mulai dari sektor pertama (tanpa tabel partisi), nama 8.3.
   Disk PC asli biasanya berpartisi, jadi belum terbaca.
 - lib nrx_wm (bersama nrx_kernel dan nrx_disk, sesudah kMulai() dan kDisk()):
   desktop kecil dengan jendela tiling ala i3 dan floating, bar, wallpaper, file
@@ -1215,7 +1219,10 @@ program UEFI x86-64.
   atau 32 bit; WALL.BMP di folder utama dipakai otomatis).
   Mouse: geser judul untuk memindahkan, sudut kanan bawah untuk ukuran, tombol
   ^ ganti floating / tiling, x tutup. Bar: workspace, tombol Term dan Files,
-  memori bebas, jam. File manager: klik memilih, klik dua kali membuka.
+  memori bebas, jam. File manager: klik memilih, klik dua kali membuka; tombol
+  New (folder), Ren, Copy, Cut, Paste, Del (atau Ctrl+N, F2, Ctrl+C, Ctrl+X,
+  Ctrl+V, Delete). Copy / Cut hanya untuk file. wRefresh() membaca ulang isinya
+  sesudah program sendiri mengubah disk.
   Sambil menahan Alt: Enter terminal tiling, E file manager, Space floating /
   tiling, V / B pane berikutnya di bawah / samping, H J K L atau panah pindah
   fokus (+Shift geser jendela floating), Shift+Q tutup, F layar penuh, 1-4
