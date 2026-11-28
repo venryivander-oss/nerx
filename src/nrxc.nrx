@@ -1890,6 +1890,62 @@ func panggil(nama string) string
         ripGlobal("48 8D 05", efiSlot)
         hex("48 8B 04 C8 50")             # push [rax + rcx*8]
         return "int"
+    if nama == "_efiMemori"
+        # _efiMemori(awal, byte): blok baru sesudah ini diambil dari daerah itu (untuk lib nrx_kernel)
+        if n != 2 or tipeArg[0] != "int" or tipeArg[1] != "int" or efiSlot < 0
+            galat("_efiMemori(start int, bytes int), only for .efi")
+        hex("5A 59")                      # pop rdx (byte); pop rcx (awal)
+        ripGlobal("48 89 0D", efiSlot - 1)
+        hex("48 01 CA")                   # add rdx, rcx
+        ripGlobal("48 89 15", efiSlot + 3)
+        hex("6A 00")
+        return "int"
+    if nama == "_efiSisa"
+        # _efiSisa(): byte yang belum pernah dibagikan
+        if n != 0 or efiSlot < 0
+            galat("_efiSisa(), only for .efi")
+        ripGlobal("48 8B 05", efiSlot + 3)
+        ripGlobal("48 2B 05", efiSlot - 1)
+        hex("50")
+        return "int"
+    if nama == "_isrGalat"
+        # _isrGalat("fn"): 32 pintu exception berjarak 16 byte; fn(vektor, kode, alamat) lalu CPU dihentikan
+        if n != 1 or tipeArg[0] != "string" or efiSlot < 0
+            galat("_isrGalat(\"function name\"), only for .efi")
+        be igNama = ""
+        for k in range(tp0, tp)
+            if len(tok[k]) > 0 and substr(tok[k], 0, 1) == "\""
+                be igNama = substr(tok[k], 1, len(tok[k]) - 1)
+        be igFi = cariFungsi(igNama)
+        if funcArity[igFi] != 3
+            galat("_isrGalat: function " igNama " needs 3 parameters (vector, code, address)")
+        hex("58")                         # pop rax (literal nama, dibuang)
+        hex("E9")
+        be igLewat = kur
+        d32(0)
+        be igUmum = kur
+        hex("58 59 5A 48 83 E4 F0")       # pop vektor, kode, alamat; and rsp, -16
+        ripGlobal("48 8B 1D", 11)
+        hex("50 51 52 E8")
+        add(callPos, kur)
+        add(callFn, igFi)
+        d32(0)
+        hex("FA F4 EB FD")
+        be igTabel = kur
+        for v in range(32)
+            be awalPintu = kur
+            if not contains(",8,10,11,12,13,14,17,21,29,30,", "," + str(v) + ",")
+                hex("6A 00")              # exception tanpa kode galat: isi 0
+            hex("6A 00 E9")               # push vektor; jmp umum
+            w8(sek(kur - 2), v)
+            relatif(igUmum)
+            loop kur - awalPintu < 16
+                hex("CC")
+        tambal(igLewat, kur)
+        hex("48 8D 05")
+        relatif(igTabel)
+        hex("50")
+        return "int"
     if nama == "_efiKait"
         # _efiKait(alamat): print memanggil fungsi ini per byte (alamat dari callback("..."))
         if n != 1 or tipeArg[0] != "int" or efiSlot < 0
@@ -1922,7 +1978,7 @@ func panggil(nama string) string
         return "int"
     # instruksi CPU untuk kernel (hanya boleh di ring 0), hanya di dalam asm ( ).
     # Fungsi buatan sendiri bernama sama tetap menang.
-    if contains(",cli,sti,hlt,inByte,outByte,outWord,lgdt,lidt,", "," + nama + ",") and indexOf(funcNama, nama) < 0 and not dalamAsm
+    if contains(",cli,sti,hlt,inByte,outByte,outWord,inDword,outDword,readCr2,writeCr3,lgdt,lidt,", "," + nama + ",") and indexOf(funcNama, nama) < 0 and not dalamAsm
         galat(nama + " can only be used inside asm ( )")
     if (nama == "cli" or nama == "sti" or nama == "hlt") and indexOf(funcNama, nama) < 0
         if n != 0
@@ -1939,6 +1995,26 @@ func panggil(nama string) string
         if n != 2 or tipeArg[0] != "int" or tipeArg[1] != "int"
             galat("outByte(port int, value int)")
         hex("58 5A EE 6A 00")             # pop rax (nilai); pop rdx (port); out dx, al; push 0
+        return "int"
+    if nama == "inDword" and indexOf(funcNama, nama) < 0
+        if n != 1 or tipeArg[0] != "int"
+            galat("inDword(port int)")
+        hex("5A ED 50")                   # pop rdx; in eax, dx; push rax
+        return "int"
+    if nama == "outDword" and indexOf(funcNama, nama) < 0
+        if n != 2 or tipeArg[0] != "int" or tipeArg[1] != "int"
+            galat("outDword(port int, value int)")
+        hex("58 5A EF 6A 00")             # pop rax; pop rdx; out dx, eax
+        return "int"
+    if nama == "readCr2" and indexOf(funcNama, nama) < 0
+        if n != 0
+            galat("readCr2()")
+        hex("0F 20 D0 50")                # mov rax, cr2; push rax
+        return "int"
+    if nama == "writeCr3" and indexOf(funcNama, nama) < 0
+        if n != 1 or tipeArg[0] != "int"
+            galat("writeCr3(address int)")
+        hex("58 0F 22 D8 6A 00")          # pop rax; mov cr3, rax
         return "int"
     if nama == "outWord" and indexOf(funcNama, nama) < 0
         if n != 2 or tipeArg[0] != "int" or tipeArg[1] != "int"
@@ -3433,7 +3509,10 @@ func emitStubEfi()
     add(gNama, "$efiKait")
     add(gTipe, "int")
     add(gKunci, 1)
-    be efiSlot = gxSys                    # _efi(k): slot SystemTable, ImageHandle, kait cetak
+    add(gNama, "$efiAkhir")
+    add(gTipe, "int")
+    add(gKunci, 1)
+    be efiSlot = gxSys                    # slot: -1 ujung bebas, 0 SystemTable, 1 ImageHandle, 2 kait cetak, 3 batas memori
     # putc: al = satu byte -> kait buatan program kalau ada, kalau tidak ConOut->OutputString
     be sPutc = kur
     hex("56 57 53 0F B6 C0 55 48 89 E5 48 83 E4 F0 48 83 EC 30")
@@ -3475,10 +3554,9 @@ func emitStubEfi()
     hex("48 C7 C0 FF FF FF FF C3")
     # HeapAlloc / HeapFree. Awal arena = 64 kepala daftar blok bebas (satu per ukuran 2^k byte).
     # Blok: [k][tanda 'nerx' selama terpakai][isi]. delete dua kali / bukan blok heap diabaikan.
+    # Blok baru diambil dari [bebas, batas): mula-mula sisa arena, sesudah _efiMemori RAM yang ditunjuk.
     be sAlloc = kur
-    hex("49 81 F8")                       # cmp r8, EFI_ARENA
-    d32(EFI_ARENA)
-    hex("0F 87")                          # ja habis
+    hex("48 B8 00 00 00 00 00 01 00 00 49 39 C0 0F 87")   # ukuran > 2^40: habis
     be keHabis1 = kur
     d32(0)
     hex("4D 85 C0 75 06 41 B8 01 00 00 00")      # ukuran 0 dianggap 1
@@ -3489,19 +3567,27 @@ func emitStubEfi()
     hex("48 8B 04 CA 48 85 C0")           # rax = kepala[k]
     be keBaru = pendek("74")
     hex("4C 8B 08 4C 89 0C CA")           # kepala[k] = blok berikutnya
-    hex("57 50 48 89 C7 B8 01 00 00 00 48 D3 E0 48 83 E8 10 48 C1 E8 03 48 89 C1 31 C0 F3 48 AB 58 5F")  # nolkan isi
-    hex("48 C7 40 F8 78 72 65 6E C3")     # tandai terpakai; ret
+    be keNol = pendek("EB")
     isiPendek(keBaru, kur)
     ripGlobal("48 8B 05", gxNext)         # belum ada blok bekas: ambil dari ujung
-    hex("48 85 C0 75 07 48 8D 82 00 02 00 00")   # pertama kali: sesudah 64 kepala
-    hex("41 BA 01 00 00 00 49 D3 E2 49 01 C2 4C 8D 0D")   # r10 = rax + 2^k
+    hex("48 85 C0")
+    be sudahAda = pendek("75")
+    hex("4C 8D 0D")                       # pertama kali: batas = ujung arena
     be efiAkhir = kur
     d32(0)
-    hex("4D 39 CA 0F 87")                 # cmp r10, akhir; ja habis
+    ripGlobal("4C 89 0D", gxSys + 3)
+    hex("48 8D 82 00 02 00 00")           # bebas = sesudah 64 kepala
+    isiPendek(sudahAda, kur)
+    hex("41 BA 01 00 00 00 49 D3 E2 49 01 C2")   # r10 = rax + 2^k
+    ripGlobal("4C 3B 15", gxSys + 3)      # lewat batas?
+    hex("0F 87")
     be keHabis2 = kur
     d32(0)
     ripGlobal("4C 89 15", gxNext)
-    hex("48 89 08 48 C7 40 08 78 72 65 6E 48 83 C0 10 C3")
+    hex("48 89 08 48 83 C0 10")
+    isiPendek(keNol, kur)
+    hex("48 C7 40 F8 78 72 65 6E")        # tandai terpakai
+    hex("57 50 48 89 C7 B8 01 00 00 00 48 D3 E0 48 83 E8 10 48 C1 E8 03 48 89 C1 31 C0 F3 48 AB 58 5F C3")  # nolkan isi
     tambal(keHabis1, kur)
     tambal(keHabis2, kur)
     hex("48 8D 35")                       # lea rsi, [pesan]
@@ -3529,17 +3615,10 @@ func emitStubEfi()
     hex("48 8D 15")                       # lea rdx, [arena]
     be efiArenaF = kur
     d32(0)
-    hex("48 8D 82 10 02 00 00 49 39 C0")  # di bawah blok pertama?
-    be f2 = pendek("72")
-    ripGlobal("48 8B 05", gxNext)
-    hex("49 39 C0")                       # di atas yang pernah dibagikan?
-    be f3 = pendek("73")
     hex("49 81 78 F8 78 72 65 6E")        # bertanda terpakai?
     be f4 = pendek("75")
     hex("49 C7 40 F8 00 00 00 00 49 8B 48 F0 48 8B 04 CA 49 89 00 4C 89 04 CA")
     isiPendek(f1, kur)
-    isiPendek(f2, kur)
-    isiPendek(f3, kur)
     isiPendek(f4, kur)
     hex("B8 01 00 00 00 C3")
     for s in [sSatu, sWrite, sExit, sSatu, sAlloc, sFree, sMin, sNol, sNol, sSatu, sNol, sNol, sNol, sNol]

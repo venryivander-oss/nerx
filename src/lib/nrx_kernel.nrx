@@ -6,7 +6,10 @@
 #   kMati()  kUlang()   matikan / nyalakan ulang mesin
 #   kWaktu()            milidetik sejak kMulai()
 #   kTidur(ms)          tunggu ms milidetik
-# GDT dan IDT sendiri; interrupt timer (PIT, 100 Hz) dan keyboard (PIC).
+#   kMemori()  kSisa()  byte memori yang dikelola / yang belum pernah dibagikan
+# GDT, IDT, dan page table sendiri; interrupt timer (PIT, 100 Hz) dan keyboard (PIC).
+# Halaman 0 sengaja tidak dipetakan: akses lewat alamat 0 langsung jadi page fault.
+# Disk dan file ada di lib nrx_disk.
 # Status disimpan di slot tersembunyi 7: 0 framebuffer, 8 lebar, 16 tinggi, 24 piksel per baris, 32 huruf,
 # 40 x awal, 48 y awal, 56 kolom, 64 baris, 72 kursor x, 80 kursor y, 88 shift
 
@@ -14,7 +17,7 @@ func kMulai()
     be st = _efi(0)
     be bs = peek64(st, 96)
     be con = peek64(st, 64)
-    be s = alloc(128)
+    be s = alloc(256)
     _gset(7, s)
 
     # layar grafis: LocateProtocol(GraphicsOutput)
@@ -88,7 +91,63 @@ func kMulai()
     poke64(s, 64, idiv(tinggi, 19))
     kBersih()
     _efiKait(callback("kTulisByte"))
+
+    # peta memori: pakai potongan RAM kosong terbesar, dan cari alamat RAM tertinggi (untuk paging)
+    be awalRam = 0
+    be ukRam = 0
+    be tertinggi = 4294967296
+    for i in range(idiv(peek64(ukuran, 0), peek64(ukDesk, 0)))
+        be desk = peta + i * peek64(ukDesk, 0)
+        be jenis = peek(desk, 0, "int")
+        be awal = peek64(desk, 8)
+        be byte = peek64(desk, 24) * 4096
+        if jenis >= 1 and jenis <= 10 and awal + byte > tertinggi
+            be tertinggi = awal + byte
+        # jenis 7 = memori biasa yang bebas
+        if jenis == 7 and awal >= 1048576 and byte > ukRam
+            be awalRam = awal
+            be ukRam = byte
+    poke64(s, 128, 33554432)
+    if ukRam > 33554432
+        _efiMemori(awalRam, ukRam)
+        poke64(s, 128, ukRam)
+
+    kPasangHalaman(tertinggi)
     kPasangInterupsi()
+
+func kMemori() int
+    return peek64(_gget(7), 128)
+
+func kSisa() int
+    return _efiSisa()
+
+# page table sendiri: alamat sama dengan alamat fisik, halaman 2 MB, kecuali 2 MB pertama
+# yang dipecah per 4 KB supaya halaman 0 bisa dikosongkan
+func kPasangHalaman(tertinggi int)
+    be s = _gget(7)
+    be akhirLayar = peek64(s, 0) + peek64(s, 24) * peek64(s, 16) * 4
+    if akhirLayar > tertinggi
+        be tertinggi = akhirLayar
+    be n = idiv(tertinggi + 1073741823, 1073741824)    # banyak GB yang dipetakan
+    if n > 512
+        be n = 512
+    be mentah = alloc((n + 3) * 4096 + 4096)
+    be pml4 = idiv(mentah + 4095, 4096) * 4096
+    be pdpt = pml4 + 4096
+    be pt0 = pml4 + 8192
+    be pd = pml4 + 12288
+    # bit: 1 = ada, 2 = boleh ditulis, 128 = halaman besar 2 MB
+    poke64(pml4, 0, pdpt + 3)
+    for i in range(n)
+        poke64(pdpt, i * 8, pd + i * 4096 + 3)
+        for j in range(512)
+            poke64(pd, (i * 512 + j) * 8, (i * 512 + j) * 2097152 + 131)
+    poke64(pd, 0, pt0 + 3)
+    for k in range(1, 512)
+        poke64(pt0, k * 8, k * 4096 + 3)
+    asm (
+        writeCr3(pml4)
+    )
 
 # ---- GDT, IDT, PIC, dan timer
 # Slot tersembunyi 7, lanjutan: 96 detak timer, 104 antrean scancode (64 byte), 112 posisi tulis, 120 posisi baca
@@ -122,15 +181,40 @@ func kGerbang(idt int, nomor int, alamat int)
     poke(idt, o + 8, "int", (alamat >> 32) & 4294967295)
     poke(idt, o + 12, "int", 0)
 
-func kIsrGalat()
-    print "\nkernel: CPU exception, halted"
-    asm (
-        cli
-    )
-    loop true
+func kNamaGalat(vektor int) string
+    options vektor
+        option 0
+            return "divide error"
+        option 3
+            return "breakpoint"
+        option 6
+            return "invalid instruction"
+        option 8
+            return "double fault"
+        option 12
+            return "stack fault"
+        option 13
+            return "general protection fault"
+        option 14
+            return "page fault"
+        else
+            return "exception"
+
+# exception CPU: tampilkan apa dan di mana, lalu berhenti (dipanggil dari _isrGalat)
+func kIsrGalat(vektor int, kode int, alamat int)
+    # kalau window manager memegang layar, ambil kembali dulu
+    if peek64(_gget(7), 144) == 1
+        _efiKait(callback("kTulisByte"))
+        kBersih()
+    print "\nkernel: " kNamaGalat(vektor) " (vector " vektor ")"
+    print "  instruction at " alamat ", error code " kode
+    if vektor == 14
+        be dituju = 0
         asm (
-            hlt
+            be dituju = readCr2()
         )
+        print "  memory address " dituju
+    print "kernel: halted"
 
 func kIsrLain()
     asm (
@@ -162,11 +246,11 @@ func kPasangInterupsi()
     poke64(s, 104, alloc(64))
     kPasangGdt()
     be idt = alloc(4096)
-    be galatP = _isr("kIsrGalat")
+    be galatP = _isrGalat("kIsrGalat")
     be lain = _isr("kIsrLain")
     for i in range(256)
         if i < 32
-            kGerbang(idt, i, galatP)
+            kGerbang(idt, i, galatP + i * 16)
         else
             kGerbang(idt, i, lain)
     kGerbang(idt, 32, _isr("kIsrWaktu"))

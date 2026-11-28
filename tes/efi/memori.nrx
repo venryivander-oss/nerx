@@ -1,8 +1,8 @@
-# uji alokator kernel: delete harus mengembalikan memori (arena hanya 32 MB)
+# uji alokator kernel: delete harus mengembalikan memori, dan blok bisa lebih besar dari arena awal 32 MB
 lib nrx_kernel
 
 kMulai()
-# 2000 x 1 MB: tanpa delete yang benar sudah habis di putaran ke-16
+# 2000 x 1 MB: tanpa delete yang benar RAM habis jauh sebelum selesai
 for i in range(2000)
     be p = alloc(1048576)
     if peek64(p, 0) != 0 or peek64(p, 1048568) != 0
@@ -28,4 +28,8 @@ else
 be t = "tetap"
 delete t
 print "3: delete teks tetap diabaikan"
-print "selesai"
+# di atas arena awal: hanya bisa kalau seluruh RAM sudah dipakai
+be besar = alloc(40000000)
+if peek64(besar, 0) == 0 and peek64(besar, 39999992) == 0
+    print "4: blok 40 MB, isinya nol"
+print "selesai, memori " idiv(kMemori(), 1048576) " MB, sisa " idiv(kSisa(), 1048576) " MB"

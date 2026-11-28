@@ -1184,21 +1184,35 @@ program UEFI x86-64.
 
 - print dan pesan galat tampil di layar firmware; setelah program selesai
   CPU dihentikan.
-- Memori diambil dari area tetap 32 MB. delete dan free(p) mengembalikan blok
-  supaya bisa dipakai lagi; tidak ada yang dibebaskan otomatis. Tiap blok
-  dibulatkan ke pangkat dua (termasuk 16 byte kepala), dan blok bekas hanya
-  dipakai ulang untuk ukuran bulat yang sama. Kalau habis: "kernel: out of
-  memory" lalu berhenti.
-- Tidak ada file, argumen, ask, maupun lib lain selain nrx_kernel.
+- Memori awalnya area tetap 32 MB; sesudah kMulai() jadi potongan RAM kosong
+  terbesar. delete dan free(p) mengembalikan blok supaya bisa dipakai lagi;
+  tidak ada yang dibebaskan otomatis. Tiap blok dibulatkan ke pangkat dua
+  (termasuk 16 byte kepala), dan blok bekas hanya dipakai ulang untuk ukuran
+  bulat yang sama. Kalau habis: "kernel: out of memory" lalu berhenti.
+- Tidak ada file (kecuali lewat nrx_disk), argumen, ask, maupun lib lain
+  selain nrx_kernel, nrx_disk, dan nrx_wm.
 - lib nrx_kernel: kMulai() melepas firmware (ExitBootServices), sesudahnya
-  print menggambar sendiri ke layar, dan kernel memasang GDT, IDT, serta timer
-  100 Hz sendiri. kTombol(), kBaris(prompt) membaca keyboard PS/2 lewat
-  interrupt (huruf US); kWaktu() = milidetik sejak kMulai(), kTidur(ms) =
-  tunggu; kBersih() hapus layar, kMati() matikan (ACPI), kUlang() reboot.
-  CPU exception mencetak "kernel: CPU exception, berhenti" lalu berhenti.
-  Tanpa kMulai() boot services UEFI masih aktif. Contoh: tes\efi\shell.nrx
-  (baru diuji di VirtualBox, belum di hardware asli).
-- Coba di VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi folderKerja -jendela
+  print menggambar sendiri ke layar, dan kernel memasang GDT, IDT, page table,
+  serta timer 100 Hz sendiri. kTombol(), kBaris(prompt) membaca keyboard PS/2
+  lewat interrupt (huruf US); kWaktu() = milidetik sejak kMulai(), kTidur(ms)
+  = tunggu; kMemori() / kSisa() = byte yang dikelola / belum pernah dipakai;
+  kBersih() hapus layar, kMati() matikan (ACPI), kUlang() reboot. CPU
+  exception mencetak namanya, alamat instruksi (untuk page fault juga alamat
+  memorinya) lalu berhenti. Alamat 0 tidak dipetakan, jadi pointer kosong
+  menghasilkan page fault. Tanpa kMulai() boot services UEFI masih aktif.
+- lib nrx_disk (bersama nrx_kernel, sesudah kMulai()): membaca disk SATA
+  (AHCI). kDisk() mencari disk (false kalau tidak bisa), kLs(path) isi folder,
+  kAdaFile(path), kBacaFile(path) isi file sebagai teks, kCat(path) tampilkan.
+  Hanya baca; FAT16 mulai dari sektor pertama (tanpa tabel partisi), nama 8.3.
+  Disk PC asli biasanya berpartisi, jadi belum terbaca.
+- lib nrx_wm (bersama nrx_kernel, sesudah kMulai()): tiling window manager
+  kecil. wMulai(prompt) mengambil alih layar, wBaris() mengembalikan satu baris
+  perintah dari pane yang fokus, print masuk ke pane itu, wBersih()
+  mengosongkannya. Sambil menahan Alt: Enter pane baru, V / B pane berikutnya
+  di bawah / samping, H J K L atau panah pindah fokus, Shift+Q tutup, F layar
+  penuh, 1-4 workspace. Teks tidak disusun ulang saat pane mengecil. Contoh:
+  tes\efi\wm.nrx.
+- Contoh: tes\efi\shell.nrx (baru diuji di VirtualBox, belum di hardware asli).- Coba di VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi folderKerja -jendela
 
 Instruksi CPU untuk kernel (di program Windows / Linux biasa langsung crash
 karena hanya boleh dijalankan kernel):
@@ -1216,6 +1230,8 @@ Semuanya hanya boleh ditulis di dalam blok asm ( ):
   cli  sti  hlt                        matikan / nyalakan interrupt, tidurkan CPU
   inByte(port)  outByte(port, nilai)   baca / tulis 1 byte di port hardware
   outWord(port, nilai)                 tulis 2 byte ke port hardware
+  inDword(port)  outDword(port, nilai) baca / tulis 4 byte di port hardware
+  readCr2()  writeCr3(alamat)          alamat page fault / ganti page table
   lgdt(alamat)  lidt(alamat)           pasang GDT / IDT (alamat deskriptor 10 byte)
 
 Di dalam blok boleh be dan pemanggilan fungsi; if, loop, for, func tidak boleh.

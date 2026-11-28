@@ -1,0 +1,38 @@
+# desktop kecil tanpa OS: tiling window manager dengan shell di tiap pane
+lib nrx_kernel
+lib nrx_disk
+lib nrx_wm
+
+kMulai()
+be adaDisk = kDisk()
+wMulai("nerx> ")
+loop true
+    be p = wBaris()
+    options p
+        option "help"
+            print "help halo uptime mem ls cat clear reboot shutdown"
+            print "Alt+Enter    pane baru"
+            print "Alt+V / B    pane berikutnya di bawah / samping"
+            print "Alt+H J K L  pindah fokus"
+            print "Alt+Shift+Q  tutup pane"
+            print "Alt+F        layar penuh"
+            print "Alt+1..4     workspace"
+        option "halo"
+            print "Halo juga!"
+        option "uptime"
+            print "jalan " kWaktu() " ms"
+        option "mem"
+            print "memori " idiv(kMemori(), 1048576) " MB, belum dipakai " idiv(kSisa(), 1048576) " MB"
+        option "clear"
+            wBersih()
+        option "reboot"
+            kUlang()
+        option "shutdown"
+            kMati()
+        else
+            if p == "ls" or startsWith(p, "ls ")
+                kLs(trim(slice(p, 2)))
+            else if startsWith(p, "cat ")
+                kCat(trim(slice(p, 4)))
+            else if p != ""
+                print "tidak dikenal: " p

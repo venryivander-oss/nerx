@@ -1197,21 +1197,35 @@ UEFI x86-64 program.
 
 - print and error messages appear on the firmware screen; when the program
   ends the CPU is halted.
-- Memory comes from a fixed 32 MB area. delete and free(p) return a block so
-  it can be reused; nothing is freed automatically. Each block is rounded up to
-  a power of two (including 16 bytes of header), and a freed block is only
-  reused for the same rounded size. When it runs out: "kernel: out of memory",
-  then it halts.
-- No files, arguments, ask, or any library other than nrx_kernel.
+- Memory starts as a fixed 32 MB area; after kMulai() it is the largest free
+  piece of RAM. delete and free(p) return a block so it can be reused; nothing
+  is freed automatically. Each block is rounded up to a power of two (including
+  16 bytes of header), and a freed block is only reused for the same rounded
+  size. When it runs out: "kernel: out of memory", then it halts.
+- No files (except through nrx_disk), arguments, ask, or any library other
+  than nrx_kernel, nrx_disk and nrx_wm.
 - lib nrx_kernel: kMulai() leaves the firmware (ExitBootServices); after it
-  print draws to the screen itself, and the kernel installs its own GDT, IDT
-  and a 100 Hz timer. kTombol(), kBaris(prompt) read a PS/2 keyboard through
-  interrupts (US layout); kWaktu() is milliseconds since kMulai(), kTidur(ms)
-  waits; kBersih() clears, kMati() powers off (ACPI), kUlang() reboots. A CPU
-  exception prints "kernel: CPU exception, berhenti" and halts. Without
-  kMulai() UEFI boot services stay on. Example: tes\efi\shell.nrx (only
-  tested in VirtualBox, not on real hardware).
-- Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela
+  print draws to the screen itself, and the kernel installs its own GDT, IDT,
+  page tables and a 100 Hz timer. kTombol(), kBaris(prompt) read a PS/2
+  keyboard through interrupts (US layout); kWaktu() is milliseconds since
+  kMulai(), kTidur(ms) waits; kMemori() / kSisa() are the managed and never
+  used bytes; kBersih() clears, kMati() powers off (ACPI), kUlang() reboots.
+  A CPU exception prints its name, the instruction address (and for a page
+  fault the memory address) and halts. Address 0 is not mapped, so a null
+  pointer gives a page fault. Without kMulai() UEFI boot services stay on.
+- lib nrx_disk (with nrx_kernel, after kMulai()): reads a SATA (AHCI) disk.
+  kDisk() finds it (false if it cannot), kLs(path) lists a folder,
+  kAdaFile(path), kBacaFile(path) returns the content as text, kCat(path)
+  prints it. Read only; FAT16 starting at the first sector (no partition
+  table), 8.3 names only. A real PC disk is usually partitioned, so this does
+  not read it yet.
+- lib nrx_wm (with nrx_kernel, after kMulai()): a small tiling window manager.
+  wMulai(prompt) takes the screen, wBaris() returns one command line from the
+  focused pane, print goes to that pane, wBersih() clears it. With Alt held:
+  Enter new pane, V / B next pane below / beside, H J K L or arrows move focus,
+  Shift+Q close, F full screen, 1-4 workspaces. Text is not re-wrapped when a
+  pane shrinks. Example: tes\efi\wm.nrx.
+- Example: tes\efi\shell.nrx (only tested in VirtualBox, not on real hardware).- Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela
 
 CPU instructions for kernels (in a normal Windows / Linux program they crash,
 because only a kernel may run them):
@@ -1229,6 +1243,8 @@ All of them may only be written inside an asm ( ) block:
   cli  sti  hlt                        disable / enable interrupts, halt the CPU
   inByte(port)  outByte(port, value)   read / write 1 byte on a hardware port
   outWord(port, value)                 write 2 bytes to a hardware port
+  inDword(port)  outDword(port, value) read / write 4 bytes on a hardware port
+  readCr2()  writeCr3(address)         page fault address / switch page tables
   lgdt(address)  lidt(address)         load the GDT / IDT (address of a 10-byte descriptor)
 
 Inside the block be and function calls are allowed; if, loop, for, func are not.

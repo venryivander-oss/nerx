@@ -1,23 +1,29 @@
 # shell kecil tanpa OS
 lib nrx_kernel
+lib nrx_disk
 
 kMulai()
+be adaDisk = kDisk()
 print "nerx kernel. ketik help"
 loop true
     be p = kBaris("nerx> ")
     options p
         option "help"
-            print "help  halo  hitung  uptime  tidur  crash  clear  reboot  shutdown"
+            print "help  halo  hitung  uptime  tidur  mem  ls [folder]  cat <file>  crash  null  clear  reboot  shutdown"
         option "uptime"
             print "jalan " kWaktu() " ms"
         option "tidur"
             be mulai = kWaktu()
             kTidur(2000)
             print "bangun setelah " kWaktu() - mulai " ms"
+        option "mem"
+            print "memori " idiv(kMemori(), 1048576) " MB, belum dipakai " idiv(kSisa(), 1048576) " MB"
         option "crash"
             asm (
                 0F 0B                  # ud2: instruksi tidak sah, memicu exception
             )
+        option "null"
+            print peek64(0, 0)         # alamat 0 tidak dipetakan: page fault
         option "halo"
             print "Halo juga!"
         option "hitung"
@@ -30,5 +36,9 @@ loop true
         option "shutdown"
             kMati()
         else
-            if p != ""
+            if p == "ls" or startsWith(p, "ls ")
+                kLs(trim(slice(p, 2)))
+            else if startsWith(p, "cat ")
+                kCat(trim(slice(p, 4)))
+            else if p != ""
                 print "tidak dikenal: " p

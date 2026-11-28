@@ -1,0 +1,288 @@
+# nrx_disk: baca file dari disk SATA (AHCI) berformat FAT16. Untuk program .efi, dipakai bersama
+# lib nrx_kernel sesudah kMulai(). Hanya membaca.
+#   kDisk()          cari disk dan baca keterangan FAT; false kalau tidak bisa
+#   kLs(path)        tampilkan isi folder ("" = folder utama)
+#   kAdaFile(path)   true kalau path itu sebuah file
+#   kBacaFile(path)  isi file sebagai teks ("" kalau tidak ada)
+#   kCat(path)       tampilkan isi file
+# Batas: nama 8.3 (nama panjang tidak dibaca), FAT16 mulai dari sektor pertama disk (tanpa tabel partisi).
+# Status disimpan di slot tersembunyi 6: 0 register port, 8 daftar perintah, 16 tabel perintah,
+# 24 buffer sektor, 32 sektor per klaster, 40 awal FAT, 48 awal folder utama, 56 sektor folder utama,
+# 64 awal data, 72 klaster entri ketemu, 80 ukurannya, 88 apakah folder
+
+func dAngka(p int, o int) int
+    return peek(p, o, "int") & 4294967295
+
+func dTulis(p int, o int, v int)
+    poke(p, o, "int", v)
+
+func dAngka16(p int, o int) int
+    return peek(p, o, "int16") & 65535
+
+func dByte(p int, o int) int
+    return peek8(p, o) & 255
+
+# ---- PCI: cari pengontrol AHCI
+func dPci(alamat int) int
+    be v = 0
+    asm (
+        outDword(3320, alamat)
+        be v = inDword(3324)
+    )
+    return v
+
+func dPciTulis(alamat int, v int)
+    asm (
+        outDword(3320, alamat)
+        outDword(3324, v)
+    )
+
+func dCariAhci() int
+    for bus in range(256)
+        for dev in range(32)
+            for f in range(8)
+                be a = 2147483648 + bus * 65536 + dev * 2048 + f * 256
+                if dPci(a) & 65535 != 65535
+                    # kelas 01 (penyimpanan), 06 (SATA), 01 (AHCI)
+                    if dPci(a + 8) >> 8 == 67073
+                        return a
+    return 0
+
+# tunggu sampai (register & topeng) == nilai, paling lama 2 detik
+func dTunggu(p int, reg int, topeng int, nilai int) bool
+    be sampai = kWaktu() + 2000
+    loop dAngka(p, reg) & topeng != nilai
+        if kWaktu() > sampai
+            return false
+    return true
+
+# siapkan satu port: hentikan, pasang daftar perintah dan area FIS sendiri, jalankan lagi
+func dPasangPort(p int) bool
+    be c = dAngka(p, 24)
+    dTulis(p, 24, c - (c & 1))
+    if not dTunggu(p, 24, 32768, 0)
+        return false
+    be c = dAngka(p, 24)
+    dTulis(p, 24, c - (c & 16))
+    if not dTunggu(p, 24, 16384, 0)
+        return false
+    be mentah = alloc(16384)
+    be dasar = idiv(mentah + 1023, 1024) * 1024
+    be fis = dasar + 1024
+    dTulis(p, 0, dasar & 4294967295)
+    dTulis(p, 4, dasar >> 32)
+    dTulis(p, 8, fis & 4294967295)
+    dTulis(p, 12, fis >> 32)
+    dTulis(p, 20, 0)                     # tanpa interrupt: hasil ditunggu langsung
+    dTulis(p, 48, 4294967295)            # bersihkan galat lama
+    dTulis(p, 24, dAngka(p, 24) | 16)
+    dTulis(p, 24, dAngka(p, 24) | 1)
+    be s = _gget(6)
+    poke64(s, 0, p)
+    poke64(s, 8, dasar)
+    poke64(s, 16, dasar + 2048)
+    poke64(s, 24, dasar + 4096)
+    return true
+
+# baca satu sektor (512 byte) ke buffer
+func dSektor(lba int) bool
+    be s = _gget(6)
+    be p = peek64(s, 0)
+    be daftar = peek64(s, 8)
+    be tabel = peek64(s, 16)
+    be buf = peek64(s, 24)
+    if not dTunggu(p, 32, 136, 0)
+        return false
+    dTulis(p, 16, 4294967295)
+    dTulis(daftar, 0, 65541)             # perintah 5 dword, 1 potongan data
+    dTulis(daftar, 4, 0)
+    dTulis(daftar, 8, tabel & 4294967295)
+    dTulis(daftar, 12, tabel >> 32)
+    for i in range(18)
+        poke64(tabel, i * 8, 0)
+    poke8(tabel, 0, 39)                  # FIS dari host ke disk
+    poke8(tabel, 1, 128)
+    poke8(tabel, 2, 37)                  # READ DMA EXT
+    poke8(tabel, 4, lba & 255)
+    poke8(tabel, 5, (lba >> 8) & 255)
+    poke8(tabel, 6, (lba >> 16) & 255)
+    poke8(tabel, 7, 64)
+    poke8(tabel, 8, (lba >> 24) & 255)
+    poke8(tabel, 9, (lba >> 32) & 255)
+    poke8(tabel, 10, (lba >> 40) & 255)
+    poke8(tabel, 12, 1)                  # 1 sektor
+    dTulis(tabel, 128, buf & 4294967295)
+    dTulis(tabel, 132, buf >> 32)
+    dTulis(tabel, 140, 511)
+    dTulis(p, 56, 1)                     # jalankan perintah slot 0
+    if not dTunggu(p, 56, 1, 0)
+        return false
+    return dAngka(p, 16) & 1073741824 == 0
+
+# ---- FAT16
+func dPasangFat() bool
+    be s = _gget(6)
+    if not dSektor(0)
+        print "disk: cannot read the disk"
+        return false
+    be b = peek64(s, 24)
+    if dByte(b, 510) != 85 or dByte(b, 511) != 170 or dAngka16(b, 11) != 512 or dByte(b, 13) == 0 or dAngka16(b, 22) == 0
+        print "disk: no FAT16 volume at the start of the disk"
+        return false
+    be fat = dAngka16(b, 14)
+    be akar = fat + dByte(b, 16) * dAngka16(b, 22)
+    be sekAkar = idiv(dAngka16(b, 17) * 32 + 511, 512)
+    poke64(s, 32, dByte(b, 13))
+    poke64(s, 40, fat)
+    poke64(s, 48, akar)
+    poke64(s, 56, sekAkar)
+    poke64(s, 64, akar + sekAkar)
+    return true
+
+func kDisk() bool
+    be s = alloc(128)
+    _gset(6, s)
+    be a = dCariAhci()
+    if a != 0
+        dPciTulis(a + 4, dPci(a + 4) | 6)         # izinkan akses memori dan DMA
+        be abar = dPci(a + 36) & 4294967280
+        dTulis(abar, 4, dAngka(abar, 4) | 2147483648)
+        be ada = dAngka(abar, 12)
+        for n in range(32)
+            if ada & (1 << n) != 0
+                be p = abar + 256 + n * 128
+                # perangkat tersambung (3) dan bertanda disk biasa (257), bukan CD
+                if dAngka(p, 40) & 15 == 3 and dAngka(p, 36) == 257
+                    if dPasangPort(p) and dPasangFat()
+                        return true
+                    break
+    _gset(6, 0)
+    return false
+
+func dKlasterLba(k int) int
+    be s = _gget(6)
+    return peek64(s, 64) + (k - 2) * peek64(s, 32)
+
+# klaster sesudah k menurut tabel FAT
+func dBerikut(k int) int
+    be s = _gget(6)
+    if not dSektor(peek64(s, 40) + idiv(k, 256))
+        return 65535
+    return dAngka16(peek64(s, 24), (k % 256) * 2)
+
+# nama 8.3 dari entri folder: "HALO    TXT" -> "HALO.TXT"
+func dNama(e int) string
+    be nama = ""
+    be akhiran = ""
+    for i in range(8)
+        if dByte(e, i) != 32
+            be nama = nama + chr(dByte(e, i))
+    for i in range(8, 11)
+        if dByte(e, i) != 32
+            be akhiran = akhiran + chr(dByte(e, i))
+    if akhiran != ""
+        return nama + "." + akhiran
+    return nama
+
+# periksa satu sektor folder. cari == "" : tampilkan semua. Hasil: 0 lanjut, 1 ketemu, 2 folder habis
+func dIsiSektor(lba int, cari string) int
+    be s = _gget(6)
+    if not dSektor(lba)
+        return 2
+    for i in range(16)
+        be e = peek64(s, 24) + i * 32
+        if dByte(e, 0) == 0
+            return 2
+        # 229 = sudah dihapus; atribut 8 = label disk atau potongan nama panjang
+        if dByte(e, 0) != 229 and dByte(e, 11) & 8 == 0
+            be nama = dNama(e)
+            be folder = dByte(e, 11) & 16 != 0
+            if cari == ""
+                if nama != "." and nama != ".."
+                    if folder
+                        print nama "/"
+                    else
+                        print nama "  " dAngka(e, 28) " bytes"
+            else if nama == cari
+                poke64(s, 72, dAngka16(e, 26))
+                poke64(s, 80, dAngka(e, 28))
+                poke64(s, 88, 0)
+                if folder
+                    poke64(s, 88, 1)
+                return 1
+    return 0
+
+# jelajahi folder di klaster k (0 = folder utama)
+func dFolder(k int, cari string) bool
+    be s = _gget(6)
+    if k == 0
+        for i in range(peek64(s, 56))
+            be h = dIsiSektor(peek64(s, 48) + i, cari)
+            if h != 0
+                return h == 1
+        return false
+    loop k >= 2 and k < 65528
+        for i in range(peek64(s, 32))
+            be h = dIsiSektor(dKlasterLba(k) + i, cari)
+            if h != 0
+                return h == 1
+        be k = dBerikut(k)
+    return false
+
+# cari path ("data/panjang.txt"); hasilnya di slot 72 (klaster), 80 (ukuran), 88 (folder)
+func dBuka(path string) bool
+    be s = _gget(6)
+    if s == 0
+        print "disk: not available (kDisk() failed or was not called)"
+        return false
+    poke64(s, 72, 0)
+    poke64(s, 80, 0)
+    poke64(s, 88, 1)
+    for bagian in split(upper(path), "/")
+        if bagian != ""
+            if peek64(s, 88) == 0
+                return false
+            if not dFolder(peek64(s, 72), bagian)
+                return false
+    return true
+
+func kLs(path string)
+    if dBuka(path)
+        if peek64(_gget(6), 88) == 1
+            dFolder(peek64(_gget(6), 72), "")
+            return
+    print "ls: folder not found: " path
+
+func kAdaFile(path string) bool
+    if not dBuka(path)
+        return false
+    return peek64(_gget(6), 88) == 0
+
+func kBacaFile(path string) string
+    if not kAdaFile(path)
+        return ""
+    be s = _gget(6)
+    be k = peek64(s, 72)
+    be ukuran = peek64(s, 80)
+    be hasil = alloc(ukuran + 9)
+    poke64(hasil, 0, ukuran)
+    be pos = 0
+    loop pos < ukuran and k >= 2 and k < 65528
+        for i in range(peek64(s, 32))
+            if pos < ukuran
+                if not dSektor(dKlasterLba(k) + i)
+                    print "disk: read failed: " path
+                    return ""
+                be b = peek64(s, 24)
+                for j in range(512)
+                    if pos < ukuran
+                        poke8(hasil, 8 + pos, peek8(b, j))
+                        be pos += 1
+        be k = dBerikut(k)
+    return asString(hasil)
+
+func kCat(path string)
+    if not kAdaFile(path)
+        print "cat: file not found: " path
+        return
+    print kBacaFile(path)
