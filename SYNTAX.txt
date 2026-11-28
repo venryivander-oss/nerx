@@ -1184,8 +1184,11 @@ program UEFI x86-64.
 
 - print dan pesan galat tampil di layar firmware; setelah program selesai
   CPU dihentikan.
-- Memori diambil dari area tetap 32 MB dan tidak pernah dikembalikan (juga
-  tidak oleh delete). Kalau habis: "kernel: memori habis" lalu berhenti.
+- Memori diambil dari area tetap 32 MB. delete dan free(p) mengembalikan blok
+  supaya bisa dipakai lagi; tidak ada yang dibebaskan otomatis. Tiap blok
+  dibulatkan ke pangkat dua (termasuk 16 byte kepala), dan blok bekas hanya
+  dipakai ulang untuk ukuran bulat yang sama. Kalau habis: "kernel: out of
+  memory" lalu berhenti.
 - Tidak ada file, argumen, ask, maupun lib lain selain nrx_kernel.
 - lib nrx_kernel: kMulai() melepas firmware (ExitBootServices), sesudahnya
   print menggambar sendiri ke layar, dan kernel memasang GDT, IDT, serta timer

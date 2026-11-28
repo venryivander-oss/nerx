@@ -1,0 +1,31 @@
+# uji alokator kernel: delete harus mengembalikan memori (arena hanya 32 MB)
+lib nrx_kernel
+
+kMulai()
+# 2000 x 1 MB: tanpa delete yang benar sudah habis di putaran ke-16
+for i in range(2000)
+    be p = alloc(1048576)
+    if peek64(p, 0) != 0 or peek64(p, 1048568) != 0
+        print "GAGAL: blok bekas tidak nol, putaran " i
+        break
+    poke64(p, 0, 123)
+    poke64(p, 1048568, 456)
+    free(p)
+print "1: 2000 MB dipakai ulang"
+
+# dua blok hidup tidak boleh beralamat sama, juga setelah free dua kali
+be a = alloc(100)
+free(a)
+free(a)
+be b = alloc(100)
+be c = alloc(100)
+if b != c
+    print "2: free dua kali aman"
+else
+    print "GAGAL: dua alokasi dapat blok yang sama"
+
+# free atas teks tetap (bukan blok heap) diabaikan
+be t = "tetap"
+delete t
+print "3: delete teks tetap diabaikan"
+print "selesai"

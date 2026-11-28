@@ -1197,8 +1197,11 @@ UEFI x86-64 program.
 
 - print and error messages appear on the firmware screen; when the program
   ends the CPU is halted.
-- Memory comes from a fixed 32 MB area and is never returned (not by delete
-  either). When it runs out: "kernel: memori habis", then it halts.
+- Memory comes from a fixed 32 MB area. delete and free(p) return a block so
+  it can be reused; nothing is freed automatically. Each block is rounded up to
+  a power of two (including 16 bytes of header), and a freed block is only
+  reused for the same rounded size. When it runs out: "kernel: out of memory",
+  then it halts.
 - No files, arguments, ask, or any library other than nrx_kernel.
 - lib nrx_kernel: kMulai() leaves the firmware (ExitBootServices); after it
   print draws to the screen itself, and the kernel installs its own GDT, IDT

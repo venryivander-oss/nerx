@@ -3403,11 +3403,12 @@ func emitStubLinux()
     hex("31 FF BE 00 00 00 10 BA 03 00 00 00 41 BA 22 40 00 00 49 C7 C0 FF FF FF FF 45 31 C9 B8 09 00 00 00 0F 05")
     hex("48 3D 00 F0 FF FF 77 07 48 8D A0 C0 FF FF 0F 48 83 E4 F0")
 # ---- target .efi (tanpa OS): slot IAT diisi stub buatan sendiri saat program mulai.
-# Cetak ke layar firmware UEFI; memori dari area statis (tidak dikembalikan); tidak ada file.
+# Cetak ke layar firmware UEFI; memori dari area statis (bisa dikembalikan lewat delete); tidak ada file.
 lock EFI_ARENA = 33554432
 be efiSlot = -1                   # indeks slot global SystemTable (-1 = bukan target .efi)
 be efiArena = 0                   # posisi disp32 "lea arena" yang ditambal setelah letak data diketahui
 be efiAkhir = 0                   # sama, untuk ujung arena
+be efiArenaF = 0                  # "lea arena" kedua (di HeapFree)
 
 func pendek(op string) int
     hex(op)                       # lompatan pendek; jaraknya diisi sesudahnya
@@ -3472,17 +3473,37 @@ func emitStubEfi()
     hex("31 C0 C3")
     be sMin = kur
     hex("48 C7 C0 FF FF FF FF C3")
-    # HeapAlloc(heap, flags, ukuran): ambil berurutan dari arena (sudah nol)
+    # HeapAlloc / HeapFree. Awal arena = 64 kepala daftar blok bebas (satu per ukuran 2^k byte).
+    # Blok: [k][tanda 'nerx' selama terpakai][isi]. delete dua kali / bukan blok heap diabaikan.
     be sAlloc = kur
-    ripGlobal("48 8B 05", gxNext)
-    hex("48 85 C0 75 07 48 8D 05")
+    hex("49 81 F8")                       # cmp r8, EFI_ARENA
+    d32(EFI_ARENA)
+    hex("0F 87")                          # ja habis
+    be keHabis1 = kur
+    d32(0)
+    hex("4D 85 C0 75 06 41 B8 01 00 00 00")      # ukuran 0 dianggap 1
+    hex("49 8D 48 0F 48 0F BD C9 48 FF C1")      # k = bsr(ukuran + 15) + 1
+    hex("48 8D 15")                       # lea rdx, [arena]
     be efiArena = kur
     d32(0)
-    hex("49 83 C0 0F 49 83 E0 F0 49 01 C0 48 8D 15")
+    hex("48 8B 04 CA 48 85 C0")           # rax = kepala[k]
+    be keBaru = pendek("74")
+    hex("4C 8B 08 4C 89 0C CA")           # kepala[k] = blok berikutnya
+    hex("57 50 48 89 C7 B8 01 00 00 00 48 D3 E0 48 83 E8 10 48 C1 E8 03 48 89 C1 31 C0 F3 48 AB 58 5F")  # nolkan isi
+    hex("48 C7 40 F8 78 72 65 6E C3")     # tandai terpakai; ret
+    isiPendek(keBaru, kur)
+    ripGlobal("48 8B 05", gxNext)         # belum ada blok bekas: ambil dari ujung
+    hex("48 85 C0 75 07 48 8D 82 00 02 00 00")   # pertama kali: sesudah 64 kepala
+    hex("41 BA 01 00 00 00 49 D3 E2 49 01 C2 4C 8D 0D")   # r10 = rax + 2^k
     be efiAkhir = kur
     d32(0)
-    hex("49 39 D0")                       # cmp r8, rdx
-    be muat = pendek("76")                # jbe: masih muat
+    hex("4D 39 CA 0F 87")                 # cmp r10, akhir; ja habis
+    be keHabis2 = kur
+    d32(0)
+    ripGlobal("4C 89 15", gxNext)
+    hex("48 89 08 48 C7 40 08 78 72 65 6E 48 83 C0 10 C3")
+    tambal(keHabis1, kur)
+    tambal(keHabis2, kur)
     hex("48 8D 35")                       # lea rsi, [pesan]
     be posPesan = kur
     d32(0)
@@ -3501,10 +3522,27 @@ func emitStubEfi()
         be kur += 1
     w8(sek(kur), 0)
     be kur += 1
-    isiPendek(muat, kur)
-    ripGlobal("4C 89 05", gxNext)
-    hex("C3")
-    for s in [sSatu, sWrite, sExit, sSatu, sAlloc, sSatu, sMin, sNol, sNol, sSatu, sNol, sNol, sNol, sNol]
+    # HeapFree(heap, flags, alamat): kembalikan blok ke daftar ukurannya
+    be sFree = kur
+    hex("4D 85 C0")
+    be f1 = pendek("74")
+    hex("48 8D 15")                       # lea rdx, [arena]
+    be efiArenaF = kur
+    d32(0)
+    hex("48 8D 82 10 02 00 00 49 39 C0")  # di bawah blok pertama?
+    be f2 = pendek("72")
+    ripGlobal("48 8B 05", gxNext)
+    hex("49 39 C0")                       # di atas yang pernah dibagikan?
+    be f3 = pendek("73")
+    hex("49 81 78 F8 78 72 65 6E")        # bertanda terpakai?
+    be f4 = pendek("75")
+    hex("49 C7 40 F8 00 00 00 00 49 8B 48 F0 48 8B 04 CA 49 89 00 4C 89 04 CA")
+    isiPendek(f1, kur)
+    isiPendek(f2, kur)
+    isiPendek(f3, kur)
+    isiPendek(f4, kur)
+    hex("B8 01 00 00 00 C3")
+    for s in [sSatu, sWrite, sExit, sSatu, sAlloc, sFree, sMin, sNol, sNol, sSatu, sNol, sNol, sNol, sNol]
         add(stubAddr, s)
     # titik masuk: rcx = ImageHandle, rdx = SystemTable
     be stubStart = kur
@@ -5188,6 +5226,7 @@ func kompilasi(sumber string, keluar string)
 
     if tgtEfi
         tambal(efiArena, gBase + 8 * len(gNama))
+        tambal(efiArenaF, gBase + 8 * len(gNama))
         tambal(efiAkhir, gBase + 8 * len(gNama) + EFI_ARENA)
         w32(o + 16, BASE_RVA + entEfi)
         w16(o + 68, 10)                   # Subsystem = EFI application
