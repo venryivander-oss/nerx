@@ -2039,6 +2039,24 @@ func panggil(nama string) string
             be lnx = 1
         dorongInt(lnx)
         return "int"
+    if nama == "_efi"
+        # _efi(k): 0 = SystemTable, 1 = ImageHandle (hanya .efi, untuk lib nrx_kernel)
+        if n != 1 or tipeArg[0] != "int"
+            galat("_efi(k int)")
+        if efiSlot < 0
+            galat("fungsi ini hanya untuk program .efi (nerx build x.nrx -o x.efi)")
+        hex("59")                         # pop rcx
+        ripGlobal("48 8D 05", efiSlot)
+        hex("48 8B 04 C8 50")             # push [rax + rcx*8]
+        return "int"
+    if nama == "_efiKait"
+        # _efiKait(alamat): print memanggil fungsi ini per byte (alamat dari callback("..."))
+        if n != 1 or tipeArg[0] != "int" or efiSlot < 0
+            galat("_efiKait(alamat int), hanya untuk .efi")
+        hex("58")
+        ripGlobal("48 89 05", efiSlot + 2)
+        hex("6A 00")
+        return "int"
     if nama == "_gget"
         # _gget(k): baca slot global tersembunyi k (0..7) milik library
         if n != 1 or tipeArg[0] != "int"
@@ -3541,6 +3559,7 @@ func emitStubLinux()
 # ---- target .efi (tanpa OS): slot IAT diisi stub buatan sendiri saat program mulai.
 # Cetak ke layar firmware UEFI; memori dari area statis (tidak dikembalikan); tidak ada file.
 lock EFI_ARENA = 33554432
+be efiSlot = -1                   # indeks slot global SystemTable (-1 = bukan target .efi)
 be efiArena = 0                   # posisi disp32 "lea arena" yang ditambal setelah letak data diketahui
 be efiAkhir = 0                   # sama, untuk ujung arena
 
@@ -3561,13 +3580,27 @@ func emitStubEfi()
     add(gTipe, "int")
     add(gKunci, 1)
     be gxSys = len(gNama) - 1
-    # putc: al = satu byte -> ConOut->OutputString (banyak firmware ikut menyalinnya ke COM1)
+    add(gNama, "$efiImg")
+    add(gTipe, "int")
+    add(gKunci, 1)
+    add(gNama, "$efiKait")
+    add(gTipe, "int")
+    add(gKunci, 1)
+    be efiSlot = gxSys                    # _efi(k): slot SystemTable, ImageHandle, kait cetak
+    # putc: al = satu byte -> kait buatan program kalau ada, kalau tidak ConOut->OutputString
     be sPutc = kur
-    hex("0F B6 C0 55 48 89 E5 48 83 E4 F0 48 83 EC 30")
+    hex("56 57 53 0F B6 C0 55 48 89 E5 48 83 E4 F0 48 83 EC 30")
+    ripGlobal("4C 8B 15", gxSys + 2)      # mov r10, [kait]
+    hex("4D 85 D2")
+    be keCon = pendek("74")
+    hex("48 89 C1 41 FF D2")              # mov rcx, rax; call r10
+    be selesaiP = pendek("EB")
+    isiPendek(keCon, kur)
     hex("89 44 24 20")                    # mov [rsp+0x20], eax   (UTF-16: huruf lalu 0)
     ripGlobal("48 8B 05", gxSys)          # mov rax, [SystemTable]
     hex("48 8B 48 40 48 8D 54 24 20 FF 51 08")   # rcx = ConOut; rdx = teks; call OutputString
-    hex("48 89 EC 5D C3")
+    isiPendek(selesaiP, kur)
+    hex("48 89 EC 5D 5B 5F 5E C3")
     # WriteFile(h, buf, n, &tertulis)
     be sWrite = kur
     hex("56 57 53 55 48 89 E5 48 83 E4 F0 48 83 EC 30")
@@ -3629,6 +3662,7 @@ func emitStubEfi()
         add(stubAddr, s)
     # titik masuk: rcx = ImageHandle, rdx = SystemTable
     be stubStart = kur
+    ripGlobal("48 89 0D", gxSys + 1)      # mov [ImageHandle], rcx
     ripGlobal("48 89 15", gxSys)
     hex("48 83 EC 28 48 8B 4A 40 FF 51 30 48 83 C4 28")    # ConOut->ClearScreen
     for k in range(14)

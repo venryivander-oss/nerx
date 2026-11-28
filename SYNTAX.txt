@@ -1195,7 +1195,12 @@ program UEFI x86-64.
   CPU dihentikan.
 - Memori diambil dari area tetap 32 MB dan tidak pernah dikembalikan (juga
   tidak oleh delete). Kalau habis: "kernel: memori habis" lalu berhenti.
-- Tidak ada file, argumen, input, maupun lib. Boot services UEFI masih aktif.
+- Tidak ada file, argumen, ask, maupun lib lain selain nrx_kernel.
+- lib nrx_kernel: kMulai() melepas firmware (ExitBootServices), sesudahnya
+  print menggambar sendiri ke layar. kTombol(), kBaris(prompt) membaca keyboard
+  PS/2 (huruf US, tanpa interrupt); kBersih(), kMati(), kUlang(). Tanpa
+  kMulai() boot services UEFI masih aktif. Contoh: tes\efi\shell.nrx
+  (kMati baru diuji di VirtualBox).
 - Coba di VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi folderKerja -jendela
 
 Instruksi CPU untuk kernel (di program Windows / Linux biasa langsung crash

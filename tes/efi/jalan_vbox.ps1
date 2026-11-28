@@ -1,7 +1,7 @@
 # jalan_vbox.ps1: boot program .efi di VirtualBox (VM "nerx-kernel", dibuat sekali), simpan keluaran serial dan screenshot.
 #   powershell -NoProfile -File tes\efi\jalan_vbox.ps1 kernel.efi folderKerja [detik]
 #   tambah -jendela untuk melihat VM langsung (tidak dimatikan otomatis)
-param([Parameter(Mandatory)][string]$efi, [Parameter(Mandatory)][string]$kerja, [int]$detik = 12, [switch]$jendela)
+param([Parameter(Mandatory)][string]$efi, [Parameter(Mandatory)][string]$kerja, [int]$detik = 12, [switch]$jendela, [string]$ketik = "")
 $ErrorActionPreference = "Continue"
 $vb = "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
 $vm = "nerx-kernel"
@@ -23,6 +23,14 @@ Remove-Item $serial -ErrorAction SilentlyContinue
 if ($jendela) { & $vb startvm $vm --type gui | Out-Null; "VM dibuka; tutup jendelanya (Power off) kalau sudah."; return }
 & $vb startvm $vm --type headless | Out-Null
 Start-Sleep $detik
+if ($ketik) {
+    # tiap bagian dipisah "|" diketik lalu ditekan Enter
+    foreach ($baris in $ketik.Split("|")) {
+        & $vb controlvm $vm keyboardputstring $baris
+        & $vb controlvm $vm keyboardputscancode 1c 9c
+        Start-Sleep 2
+    }
+}
 & $vb controlvm $vm screenshotpng $layar
 & $vb controlvm $vm poweroff 2>$null
 "--- serial"

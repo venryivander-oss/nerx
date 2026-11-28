@@ -1209,7 +1209,12 @@ UEFI x86-64 program.
   ends the CPU is halted.
 - Memory comes from a fixed 32 MB area and is never returned (not by delete
   either). When it runs out: "kernel: memori habis", then it halts.
-- No files, arguments, input or libraries. UEFI boot services are still on.
+- No files, arguments, ask, or any library other than nrx_kernel.
+- lib nrx_kernel: kMulai() leaves the firmware (ExitBootServices); after it
+  print draws to the screen itself. kTombol(), kBaris(prompt) read a PS/2
+  keyboard (US layout, no interrupts); kBersih() clears, kMati() powers off,
+  kUlang() reboots. Without kMulai() UEFI boot services stay on. Example:
+  tes\efi\shell.nrx (kMati is only tested in VirtualBox).
 - Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela
 
 CPU instructions for kernels (in a normal Windows / Linux program they crash,

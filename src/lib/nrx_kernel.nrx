@@ -1,0 +1,215 @@
+# nrx_kernel: untuk program .efi (nerx build x.nrx -o x.efi).
+#   kMulai()            lepas dari firmware (ExitBootServices); sesudahnya print menggambar sendiri ke layar
+#   kTombol()           tunggu satu tombol keyboard PS/2, hasilnya teks 1 huruf ("\n" = enter)
+#   kBaris(prompt)      tunggu satu baris ketikan
+#   kBersih()           kosongkan layar
+#   kMati()  kUlang()   matikan / nyalakan ulang mesin
+# Interrupt dimatikan; keyboard dibaca dengan memeriksa port terus-menerus.
+# Status disimpan di slot tersembunyi 7: 0 framebuffer, 8 lebar, 16 tinggi, 24 piksel per baris, 32 huruf,
+# 40 x awal, 48 y awal, 56 kolom, 64 baris, 72 kursor x, 80 kursor y, 88 shift
+
+func kMulai()
+    be st = _efi(0)
+    be bs = peek64(st, 96)
+    be con = peek64(st, 64)
+    be s = alloc(96)
+    _gset(7, s)
+
+    # layar grafis: LocateProtocol(GraphicsOutput)
+    be guid = alloc(16)
+    be isi = [222, 169, 66, 144, 220, 35, 56, 74, 150, 251, 122, 222, 208, 128, 81, 106]
+    for i in range(16)
+        poke8(guid, i, isi[i])
+    be pp = alloc(8)
+    if callp(peek64(bs, 320), guid, 0, pp) != 0
+        print "kernel: layar grafis tidak ada"
+        return
+    be mode = peek64(peek64(pp, 0), 24)
+    be info = peek64(mode, 8)
+    be fb = peek64(mode, 24)
+    be lebar = peek(info, 4, "int")
+    be tinggi = peek(info, 8, "int")
+    be ppl = peek(info, 32, "int")
+
+    # huruf diambil dari firmware: cetak tiap karakter di pojok, lalu baca pikselnya (sel 8x19, di tengah layar)
+    be pk = alloc(8)
+    be pb = alloc(8)
+    callp(peek64(con, 24), con, peek(peek64(con, 72), 4, "int"), pk, pb)
+    be kolom = peek64(pk, 0)
+    be barisN = peek64(pb, 0)
+    be x0 = idiv(lebar - kolom * 8, 2)
+    be y0 = idiv(tinggi - barisN * 19, 2)
+    callp(peek64(con, 40), con, 15)
+    callp(peek64(con, 64), con, 0)
+    callp(peek64(con, 48), con)
+    be huruf = alloc(95 * 19)
+    be teks = alloc(4)
+    for c in range(95)
+        callp(peek64(con, 56), con, 0, 0)
+        poke8(teks, 0, 32 + c)
+        callp(peek64(con, 8), con, teks)
+        for y in range(19)
+            be bit = 0
+            for x in range(8)
+                be bit = bit * 2
+                if peek(fb, ((y0 + y) * ppl + x0 + x) * 4, "int") & 16777215 != 0
+                    be bit += 1
+            poke8(huruf, c * 19 + y, bit)
+    callp(peek64(con, 48), con)
+
+    # ExitBootServices butuh kunci peta memori yang masih segar
+    be peta = alloc(65536)
+    be ukuran = alloc(8)
+    be kunci = alloc(8)
+    be ukDesk = alloc(8)
+    be versi = alloc(8)
+    be lepas = 1
+    for coba in range(2)
+        if lepas != 0
+            poke64(ukuran, 0, 65536)
+            callp(peek64(bs, 56), ukuran, peta, kunci, ukDesk, versi)
+            be lepas = callp(peek64(bs, 232), _efi(1), peek64(kunci, 0))
+    if lepas != 0
+        print "kernel: ExitBootServices gagal"
+        return
+    asm (
+        cli
+    )
+    poke64(s, 0, fb)
+    poke64(s, 8, lebar)
+    poke64(s, 16, tinggi)
+    poke64(s, 24, ppl)
+    poke64(s, 32, huruf)
+    poke64(s, 40, 0)
+    poke64(s, 48, 0)
+    poke64(s, 56, idiv(lebar, 8))
+    poke64(s, 64, idiv(tinggi, 19))
+    kBersih()
+    _efiKait(callback("kTulisByte"))
+
+func kBersih()
+    be s = _gget(7)
+    be fb = peek64(s, 0)
+    be n = peek64(s, 24) * peek64(s, 16)
+    for i in range(n)
+        poke(fb, i * 4, "int", 0)
+    poke64(s, 72, 0)
+    poke64(s, 80, 0)
+
+# gambar karakter c di sel (kx, ky)
+func kGambar(c int, kx int, ky int)
+    be s = _gget(7)
+    be fb = peek64(s, 0)
+    be ppl = peek64(s, 24)
+    be huruf = peek64(s, 32)
+    for y in range(19)
+        be bit = peek8(huruf, (c - 32) * 19 + y)
+        be o = ((ky * 19 + y) * ppl + kx * 8) * 4
+        for x in range(8)
+            be warna = 0
+            if bit & (128 >> x) != 0
+                be warna = 13421772
+            poke(fb, o + x * 4, "int", warna)
+
+# geser seluruh layar satu baris huruf ke atas
+func kGulir()
+    be s = _gget(7)
+    be fb = peek64(s, 0)
+    be ppl = peek64(s, 24)
+    be barisPx = (peek64(s, 64) - 1) * 19
+    be geser = 19 * ppl * 4
+    be n = idiv(barisPx * ppl * 4, 8)
+    for i in range(n)
+        poke64(fb, i * 8, peek64(fb, i * 8 + geser))
+    for i in range(idiv(geser, 8))
+        poke64(fb, n * 8 + i * 8, 0)
+
+func kBarisBaru()
+    be s = _gget(7)
+    poke64(s, 72, 0)
+    if peek64(s, 80) + 1 < peek64(s, 64)
+        poke64(s, 80, peek64(s, 80) + 1)
+    else
+        kGulir()
+
+# dipanggil print untuk tiap byte (tidak boleh memakai print)
+func kTulisByte(c int)
+    be s = _gget(7)
+    if c == 10
+        kBarisBaru()
+    else if c == 8
+        if peek64(s, 72) > 0
+            poke64(s, 72, peek64(s, 72) - 1)
+            kGambar(32, peek64(s, 72), peek64(s, 80))
+    else if c >= 32 and c < 127
+        kGambar(c, peek64(s, 72), peek64(s, 80))
+        poke64(s, 72, peek64(s, 72) + 1)
+        if peek64(s, 72) >= peek64(s, 56)
+            kBarisBaru()
+
+# satu byte scancode dari keyboard (menunggu)
+func kScancode() int
+    be st = 0
+    loop st % 2 == 0
+        asm (
+            be st = inByte(100)
+        )
+    be sc = 0
+    asm (
+        be sc = inByte(96)
+    )
+    return sc
+
+func kTombol() string
+    be s = _gget(7)
+    loop true
+        be sc = kScancode()
+        if sc == 42 or sc == 54
+            poke64(s, 88, 1)
+        else if sc == 170 or sc == 182
+            poke64(s, 88, 0)
+        else if sc < 58
+            be biasa = "..1234567890-=.\tqwertyuiop[]\n.asdfghjkl;'`.\\zxcvbnm,./.*. "
+            be atas = "..!@#$%^&*()_+.\tQWERTYUIOP{}\n.ASDFGHJKL:\"~.|ZXCVBNM<>?.*. "
+            be tabel = biasa
+            if peek64(s, 88) == 1
+                be tabel = atas
+            be h = substr(tabel, sc, 1)
+            if sc == 14
+                return chr(8)
+            if h != "." or sc == 52
+                return h
+    return ""
+
+func kBaris(prompt string) string
+    write(prompt)
+    be hasil = ""
+    loop true
+        be t = kTombol()
+        if t == "\n"
+            write("\n")
+            return hasil
+        if t == chr(8)
+            if len(hasil) > 0
+                be hasil = substr(hasil, 0, len(hasil) - 1)
+                write(t)
+        else
+            be hasil = hasil + t
+            write(t)
+    return hasil
+
+func kReset(jenis int)
+    be rs = peek64(_efi(0), 88)
+    callp(peek64(rs, 104), jenis, 0, 0, 0)
+
+func kMati()
+    # ResetSystem(shutdown) menggantung di firmware VirtualBox: pakai port daya VirtualBox dulu
+    asm (
+        66 BA 04 40                    # mov dx, 0x4004
+        66 B8 00 34                    # mov ax, 0x3400
+        66 EF                          # out dx, ax
+    )
+    kReset(2)
+
+func kUlang()
+    kReset(0)

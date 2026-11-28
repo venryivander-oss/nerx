@@ -1,0 +1,24 @@
+# shell kecil tanpa OS
+lib nrx_kernel
+
+kMulai()
+print "nerx kernel. ketik help"
+loop true
+    be p = kBaris("nerx> ")
+    options p
+        option "help"
+            print "help  halo  hitung  clear  reboot  shutdown"
+        option "halo"
+            print "Halo juga!"
+        option "hitung"
+            for i in range(1, 6)
+                print i " x " i " = " i * i
+        option "clear"
+            kBersih()
+        option "reboot"
+            kUlang()
+        option "shutdown"
+            kMati()
+        else
+            if p != ""
+                print "tidak dikenal: " p
