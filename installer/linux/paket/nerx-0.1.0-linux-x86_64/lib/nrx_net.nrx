@@ -60,10 +60,12 @@ func tcpConnect(host string, port int) int
         return 0 - 1
     return s
 
-# buka server di port; kembalikan soket server, atau -1
-func tcpListen(port int) int
+# buka server di port; kembalikan soket server, atau -1. host "" = semua alamat; "localhost" = hanya komputer ini (Windows tidak menampilkan peringatan firewall)
+func tcpListen(port int, host string = "") int
     netStart()
-    be sa = netAlamat("", port)
+    be sa = netAlamat(host, port)
+    if sa == 0
+        return 0 - 1
     be s = netI(callp(netFn("socket"), 2, 1, 6))
     if s == 0 - 1
         free(sa)

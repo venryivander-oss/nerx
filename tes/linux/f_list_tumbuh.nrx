@@ -1,0 +1,14 @@
+be a list int
+be b = a
+add(a, 1)
+for x in a
+    if len(a) < 40
+        add(a, x + 1)
+be total = 0
+for v in b
+    be total += v
+print len(b) " " b[0] " " b[39] " " total
+be s list string
+for i in range(1000)
+    add(s, "x" i)
+print s[0] " " s[999]

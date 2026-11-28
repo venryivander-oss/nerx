@@ -38,6 +38,5 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y libsqlite3-0 libcurl4
           chmod +x src/nerx_linux
-          sed -i 's#/mnt/c/nrxl-project#'"$GITHUB_WORKSPACE"'#g' tes/linux_nerx.sh
           bash tes/linux_nerx.sh | tee out.txt
           grep -q 'gagal=0' out.txt

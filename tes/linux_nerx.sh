@@ -1,5 +1,5 @@
 # dijalankan di WSL oleh linux.ps1: uji nerx versi Linux (tahap 3)
-cd /mnt/c/nrxl-project/src || exit 1
+cd "$(dirname "$(readlink -f "$0")")/../src" || exit 1
 chmod +x nerx_linux
 T=$(mktemp -d)
 gagal=0

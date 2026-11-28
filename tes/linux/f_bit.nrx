@@ -1,0 +1,23 @@
+print 12 & 10
+print 12 | 10
+print 12 ^ 10
+print 1 << 3
+print 256 >> 4
+print ~0
+print ~5 & 255
+print 0 - 8 >> 1
+be c = 16744448
+print (c >> 16) & 255
+print (c >> 8) & 255
+print c & 255
+print 1 + 2 << 3
+print 6 & 3 == 2
+print 1 | 2 ^ 3 & 4
+be f = 5
+if f & 4
+    print "bit 2 menyala"
+if not (f & 2)
+    print "bit 1 mati"
+print 4294967295 & 65535
+print (1 << 40) | 1
+print 255 ^ 255

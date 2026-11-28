@@ -21,6 +21,8 @@ func listTambah(l int, v int) int
             be i = i + 1
         poke64(l, 16, nd)
         poke64(l, 8, kb)
+        if lama != 0
+            free(lama)
     poke64(peek64(l, 16), n * 8, v)
     poke64(l, 0, n + 1)
     return 0

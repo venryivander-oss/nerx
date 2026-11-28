@@ -2,7 +2,7 @@
 # Pakai (dari folder tes):  powershell -NoProfile -File cmp_err.ps1 [nama1 nama2 ...]   (tanpa nama = semua di uji_err\; -dir uji_err_id untuk errlang = id)
 param([string]$list = "", [string]$dir = "uji_err")
 Set-Location $PSScriptRoot
-$nrxlang = "..\history\dist\nrxlang_c.exe"; $nrxc = if (Test-Path ..\src\nrxc3.exe) { "..\src\nrxc3.exe" } else { "..\src\nrxc2.exe" }
+$nrxlang = "..\history\dist\nrxlang_c.exe"; if (-not (Test-Path $nrxlang)) { $nrxlang = "C:\arsip-nerx\history\dist\nrxlang_c.exe" }; $nrxc = if (Test-Path ..\src\nrxc3.exe) { "..\src\nrxc3.exe" } else { "..\src\nrxc2.exe" }
 $names = if ($list) { $list -split "[ ,]+" | ? { $_ } } else { Get-ChildItem "$dir\*.nrx" | % BaseName }
 $sama = 0; $beda = 0
 foreach ($n in $names) {

@@ -12,7 +12,7 @@ provides=('nerx')
 conflicts=('nerx')
 options=('!strip')
 source=("nerx-$pkgver-linux-x86_64.tar.gz::https://github.com/venryivander-oss/Nerx/releases/download/v$pkgver/nerx-$pkgver-linux-x86_64.tar.gz")
-sha256sums=('b8c13d4849f02f4b3abcb79c581a6ed608874a9d2be4fc70349c073436678989')
+sha256sums=('30d132d5e051126f2bd22e6acf55d8b2d490be0f80bf87d1b37ddabb303ea3ff')
 
 package() {
     cd "$srcdir/nerx-$pkgver-linux-x86_64"
@@ -20,6 +20,8 @@ package() {
     install -m755 nerx "$pkgdir/usr/lib/nerx/nerx"
     install -m644 prelude.nrx pustaka.nrx SYNTAX.txt SYNTAX.en.txt README.md contoh_fitur.nrx "$pkgdir/usr/lib/nerx/"
     cp -r lib "$pkgdir/usr/lib/nerx/lib"
+    chmod -R u=rwX,go=rX "$pkgdir/usr/lib/nerx"
+    chmod 755 "$pkgdir/usr/lib/nerx/nerx"
     ln -s /usr/lib/nerx/nerx "$pkgdir/usr/bin/nerx"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

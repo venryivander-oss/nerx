@@ -31,6 +31,7 @@ cp -r "$AWAL/lib" "$TUJUAN/lib"
 for f in SYNTAX.txt SYNTAX.en.txt README.md LICENSE contoh_fitur.nrx; do
     [ -f "$AWAL/$f" ] && cp "$AWAL/$f" "$TUJUAN/"
 done
+chmod -R u=rwX,go=rX "$TUJUAN"
 chmod 755 "$TUJUAN/nerx"
 ln -sf "$TUJUAN/nerx" "$PREFIX/bin/nerx"
 echo "nerx terpasang: $PREFIX/bin/nerx"

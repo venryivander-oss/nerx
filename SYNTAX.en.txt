@@ -238,7 +238,14 @@ Memory is cleaned up automatically (reference counting):
                        text: "Age: " + 5 -> "Age: 5", "5" + 3 -> "53".
   == != < > <= >=      Number with number, or text with text. The result is
                        true / false. Number with text is an error: 5 == "5".
-
+  & | ^ ~  << >>       Bit operators, integers only. & AND, | OR, ^ XOR, ~ NOT
+                       (all bits flipped), << shift left, >> shift right (keeps
+                       the sign). 12 & 10 -> 8, 1 << 3 -> 8, ~0 -> -1.
+                       They bind tighter than == and looser than + -, so
+                       x & 1 == 1 means (x & 1) == 1 and 1 + 2 << 3 is 24.
+                       Order: * / %, then + -, then << >>, then &, then ^,
+                       then |, then comparison. Shift by 0 to 63 bits.
+                       Example, the red byte of a color: (c >> 16) & 255
 Text holding a number (for example the result of ask) is still text. To
 calculate with it, convert it first: int("5") + 3 -> 8,
 float("2.5") * 2 -> 5.0, or use ask.int. "5" * 2, sqrt("16"), and -"5" are
@@ -1246,7 +1253,7 @@ More text functions, assert, test, check, trace and sockets
   nerx run --trace file.nrx              prints "[trace] name()  file:line" at every call of your functions
 
   lib nrx_net     TCP sockets (-1 means failure)
-      tcpConnect(host, port)   tcpListen(port)   tcpAccept(server)
+      tcpConnect(host, port)   tcpListen(port) or tcpListen(port, "localhost")   tcpAccept(server)
       tcpSend(sock, text)      tcpRecv(sock, max)  ("" when the connection is closed)
       tcpClose(sock)           tcpRequest(host, port, text)  send, then read until closed
 

@@ -160,16 +160,7 @@ be a = [9]                   # b still holds the old list, so it is kept</pre>
 </section>
 <section class="part" data-part>
 <h2 id="operators">Operators</h2>
-<pre class="ref">+ - * / %            Arithmetic. % = remainder. Use ( ) for order.
-                     / always gives a decimal: 7 / 2 -&gt; 3.5,
-                     4 / 2 -&gt; 2.0. For a whole result: int(7 / 2) -&gt; 3.
-                     int with int stays int; if either side is a
-                     decimal, the result is a decimal.
-+                    Adds when both sides are numbers. Otherwise joins
-                     text: &quot;Age: &quot; + 5 -&gt; &quot;Age: 5&quot;, &quot;5&quot; + 3 -&gt; &quot;53&quot;.
-== != &lt; &gt; &lt;= &gt;=      Number with number, or text with text. The result is
-                     true / false. Number with text is an error: 5 == &quot;5&quot;.</pre>
-<p>Text holding a number (for example the result of ask) is still text. To calculate with it, convert it first: int(&quot;5&quot;) + 3 -&gt; 8, float(&quot;2.5&quot;) * 2 -&gt; 5.0, or use ask.int. &quot;5&quot; * 2, sqrt(&quot;16&quot;), and -&quot;5&quot; are errors. and  or  not         Logic. in   not in          Is inside a list / text / map keys: &quot;orange&quot; in fruits x[i]                 List item or character in text (index starts at 0). x[&quot;key&quot;]  x.field    Map value or type field.</p>
+<p>+ - * / %            Arithmetic. % = remainder. Use ( ) for order. / always gives a decimal: 7 / 2 -&gt; 3.5, 4 / 2 -&gt; 2.0. For a whole result: int(7 / 2) -&gt; 3. int with int stays int; if either side is a decimal, the result is a decimal. +                    Adds when both sides are numbers. Otherwise joins text: &quot;Age: &quot; + 5 -&gt; &quot;Age: 5&quot;, &quot;5&quot; + 3 -&gt; &quot;53&quot;. == != &lt; &gt; &lt;= &gt;=      Number with number, or text with text. The result is true / false. Number with text is an error: 5 == &quot;5&quot;. &amp; | ^ ~  &lt;&lt; &gt;&gt;       Bit operators, integers only. &amp; AND, | OR, ^ XOR, ~ NOT (all bits flipped), &lt;&lt; shift left, &gt;&gt; shift right (keeps the sign). 12 &amp; 10 -&gt; 8, 1 &lt;&lt; 3 -&gt; 8, ~0 -&gt; -1. They bind tighter than == and looser than + -, so x &amp; 1 == 1 means (x &amp; 1) == 1 and 1 + 2 &lt;&lt; 3 is 24. Order: * / %, then + -, then &lt;&lt; &gt;&gt;, then &amp;, then ^, then |, then comparison. Shift by 0 to 63 bits. Example, the red byte of a color: (c &gt;&gt; 16) &amp; 255 Text holding a number (for example the result of ask) is still text. To calculate with it, convert it first: int(&quot;5&quot;) + 3 -&gt; 8, float(&quot;2.5&quot;) * 2 -&gt; 5.0, or use ask.int. &quot;5&quot; * 2, sqrt(&quot;16&quot;), and -&quot;5&quot; are errors. and  or  not         Logic. in   not in          Is inside a list / text / map keys: &quot;orange&quot; in fruits x[i]                 List item or character in text (index starts at 0). x[&quot;key&quot;]  x.field    Map value or type field.</p>
 <p>Joining without +: Text and values written side by side are joined directly, in print, be, and function arguments.</p>
 <pre class="prog">print &quot;Hello &quot; name &quot;!&quot;
 be greeting = &quot;Score: &quot; score
@@ -828,7 +819,7 @@ nerx test [file|folder ...]            runs test_*.nrx and *_test.nrx files; a f
 nerx check file.nrx                    compile only, to look for errors; no .exe is left
 nerx run --trace file.nrx              prints &quot;[trace] name()  file:line&quot; at every call of your functions</pre>
 <pre class="ref">lib nrx_net     TCP sockets (-1 means failure)
-    tcpConnect(host, port)   tcpListen(port)   tcpAccept(server)
+    tcpConnect(host, port)   tcpListen(port) or tcpListen(port, &quot;localhost&quot;)   tcpAccept(server)
     tcpSend(sock, text)      tcpRecv(sock, max)  (&quot;&quot; when the connection is closed)
     tcpClose(sock)           tcpRequest(host, port, text)  send, then read until closed</pre>
 <pre class="ref">Recursion: a function that ends with `return itself(...)` using only int values (like `return gcd(b, a % b)`)

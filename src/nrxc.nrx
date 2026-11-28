@@ -597,6 +597,7 @@ func tabelPesanId() list string
     add(r, "275|tidak bisa membandingkan %s dengan %s; ubah dulu pakai int(...), float(...), atau str(...)|cannot compare %s with %s; convert first with int(...), float(...), or str(...)")
     add(r, "350|%s() tidak bisa dipakai pada %s|%s() cannot be used on %s")
     add(r, "351|%s() tidak ditemukan. Mungkin coba pakai lib %s|%s() was not found. Maybe try using lib %s")
+    add(r, "352|operator %s butuh bilangan bulat, tapi diberi %s dan %s|operator %s needs integers, but got %s and %s")
     add(r, "319|listFiles: folder %s tidak ditemukan|listFiles: folder %s not found")
     add(r, "321|replaceInFile: teks yang dicari tidak boleh kosong|replaceInFile: the text to find cannot be empty")
     add(r, "60|%s() butuh library keyboard, tambahkan di atas: lib nrx_keyboard|%s() needs the keyboard library, add at the top: lib nrx_keyboard")
@@ -1104,10 +1105,13 @@ func pecah(s string) list string
             if i + 1 < n and substr(s, i + 1, 1) == "="
                 add(hasil, slice(s, i, i + 2))
                 be i += 2
+            else if (ch == "<" or ch == ">") and i + 1 < n and substr(s, i + 1, 1) == ch
+                add(hasil, slice(s, i, i + 2))      # << dan >> (geser bit)
+                be i += 2
             else
                 add(hasil, ch)
                 be i += 1
-        else if contains("+-*/%(),[].{}:", ch)
+        else if contains("+-*/%(),[].{}:&|^~", ch)
             add(hasil, ch)
             be i += 1
         else
@@ -1405,6 +1409,13 @@ func faktor() string
             if tn != "int"
                 galatK(41, "- needs a number")
             hex("58 48 F7 D8 50")         # pop rax; neg rax; push rax
+    else if t == "~"
+        # ~x : kebalikan semua bit (bilangan bulat)
+        maju()
+        be tn = faktor()
+        if tn != "int"
+            galatK(352, "operator ~ needs integers, but got " + tn + " and " + tn)
+        hex("58 48 F7 D0 50")             # pop rax; not rax; push rax
     else if t == "["
         # [a, b, c]  (semua isi satu jenis; int boleh bercampur ke double kalau yang pertama double)
         maju()
@@ -2351,9 +2362,59 @@ func ekspresi() string
                 hex("48 29 C8 50")        # sub rax, rcx; push rax
     return tl
 
-# bandingkan: ekspresi [ (== != < > <= >=) ekspresi ]  -> int 1 atau 0
-func bandingkan() string
+# operator bit (bilangan bulat saja), urutan seperti Python: lebih ketat dari perbandingan, lebih longgar dari + -
+#   geser: ekspresi { (<< | >>) ekspresi }      >> menjaga tanda (sar)
+func geser() string
     be tl = ekspresi()
+    loop lihat() == "<<" or lihat() == ">>"
+        be op = lihat()
+        maju()
+        be tr = ekspresi()
+        if tl != "int" or tr != "int"
+            galatK(352, "operator " + op + " needs integers, but got " + tl + " and " + tr)
+        hex("59 58")                      # pop rcx; pop rax
+        if op == "<<"
+            hex("48 D3 E0 50")            # shl rax, cl; push rax
+        else
+            hex("48 D3 F8 50")            # sar rax, cl; push rax
+    return tl
+
+#   bitAnd: geser { & geser }
+func bitAnd() string
+    be tl = geser()
+    loop lihat() == "&"
+        maju()
+        be tr = geser()
+        if tl != "int" or tr != "int"
+            galatK(352, "operator & needs integers, but got " + tl + " and " + tr)
+        hex("59 58 48 21 C8 50")          # pop rcx; pop rax; and rax, rcx; push rax
+    return tl
+
+#   bitXor: bitAnd { ^ bitAnd }
+func bitXor() string
+    be tl = bitAnd()
+    loop lihat() == "^"
+        maju()
+        be tr = bitAnd()
+        if tl != "int" or tr != "int"
+            galatK(352, "operator ^ needs integers, but got " + tl + " and " + tr)
+        hex("59 58 48 31 C8 50")          # pop rcx; pop rax; xor rax, rcx; push rax
+    return tl
+
+#   bitOr: bitXor { | bitXor }
+func bitOr() string
+    be tl = bitXor()
+    loop lihat() == "|"
+        maju()
+        be tr = bitXor()
+        if tl != "int" or tr != "int"
+            galatK(352, "operator | needs integers, but got " + tl + " and " + tr)
+        hex("59 58 48 09 C8 50")          # pop rcx; pop rax; or rax, rcx; push rax
+    return tl
+
+# bandingkan: bitOr [ (== != < > <= >=) bitOr ]  -> int 1 atau 0
+func bandingkan() string
+    be tl = bitOr()
     be op = lihat()
     if op == "in" or (op == "not" and tp + 1 < len(tok) and tok[tp + 1] == "in")
         # x in kumpulan / x not in kumpulan  ==  contains(kumpulan, x)
@@ -2361,7 +2422,7 @@ func bandingkan() string
         if tidak
             maju()
         maju()
-        be tkum = ekspresi()
+        be tkum = bitOr()
         if tkum == "int" or tkum == "double" or tkum == "bool"
             # x in 5 : cari di bentuk teks angkanya (seperti Nerx)
             jadiTeks(tkum)
@@ -2383,7 +2444,7 @@ func bandingkan() string
         maju()
         be pR = kur
         be kp = lastPush == kur and barrierKur < kur
-        be tr = ekspresi()
+        be tr = bitOr()
         if tl == "json" or tr == "json"
             be kj = 1
             if op == "!="
@@ -4407,7 +4468,11 @@ func bacaSumber(nama string)
                 galatK(262, "type " + nt + " already exists")
             if indexOf(funcNama, nt) >= 0
                 galatK(126, "name " + nt + " is already used by a function")
-            if nt == "" or not contains(HURUF, substr(nt, 0, 1))
+            be namaSah = nt != "" and contains(HURUF, substr(nt, 0, 1))
+            for k in range(len(nt))
+                if not contains(HURUF + DIGIT, substr(nt, k, 1))
+                    be namaSah = false
+            if not namaSah
                 galat("nama type tidak valid: " + nt)
             add(structNama, nt)
             add(structFN, "")

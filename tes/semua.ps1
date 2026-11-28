@@ -1,5 +1,5 @@
 # semua.ps1: bangun nrxlang dari benih (src\nrxc.exe, tanpa C), lalu jalankan semua tes; hasil ke tes\hasil_tes.txt.
-# Pembanding perilaku "asli" = history\dist\nrxlang_c.exe (interpreter C lama).
+# Pembanding perilaku "asli" = history\dist\nrxlang_c.exe, atau C:\arsip-nerx\history\dist\nrxlang_c.exe (interpreter C lama).
 # Jalankan:  powershell -NoProfile -File tes\semua.ps1
 # Setelah lolos, benih bisa diganti:  copy src\nrxc3.exe src\nrxc.exe
 Set-Location $PSScriptRoot

@@ -231,7 +231,14 @@ Memori dibereskan otomatis (reference counting):
                        teks: "Umur: " + 5 -> "Umur: 5", "5" + 3 -> "53".
   == != < > <= >=      Angka dengan angka, atau teks dengan teks. Hasilnya
                        true / false. Angka dengan teks error: 5 == "5".
-
+  & | ^ ~  << >>       Operator bit, hanya untuk bilangan bulat. & AND, | OR,
+                       ^ XOR, ~ NOT (semua bit dibalik), << geser kiri, >> geser
+                       kanan (tanda dipertahankan). 12 & 10 -> 8, 1 << 3 -> 8,
+                       ~0 -> -1. Lebih ketat dari == dan lebih longgar dari + -,
+                       jadi x & 1 == 1 berarti (x & 1) == 1 dan 1 + 2 << 3 = 24.
+                       Urutan: * / %, lalu + -, lalu << >>, lalu &, lalu ^,
+                       lalu |, lalu perbandingan. Geser 0 sampai 63 bit.
+                       Contoh, byte merah sebuah warna: (c >> 16) & 255
 Teks yang isinya angka (misalnya hasil ask) tetap teks. Untuk dihitung,
 ubah dulu: int("5") + 3 -> 8, float("2.5") * 2 -> 5.0, atau pakai ask.int.
 "5" * 2, sqrt("16"), dan -"5" error.
@@ -1233,7 +1240,7 @@ Fungsi teks tambahan, assert, test, check, trace, dan socket
   nerx run --trace file.nrx              cetak "[trace] nama()  file:baris" tiap fungsi buatanmu dipanggil
 
   lib nrx_net     soket TCP (-1 = gagal)
-      tcpConnect(host, port)   tcpListen(port)   tcpAccept(server)
+      tcpConnect(host, port)   tcpListen(port) atau tcpListen(port, "localhost")   tcpAccept(server)
       tcpSend(sock, teks)      tcpRecv(sock, maks)  ("" kalau koneksi ditutup)
       tcpClose(sock)           tcpRequest(host, port, teks)  kirim, lalu baca sampai ditutup
 

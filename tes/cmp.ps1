@@ -1,10 +1,11 @@
 # cmp.ps1: bandingkan beberapa uji saja.  powershell -NoProfile -File tes\cmp.ps1 "f_list f_map"
 param([string]$list, [string]$comp = "..\src\nrxc3.exe")
+$nrxlang = "..\history\dist\nrxlang_c.exe"; if (-not (Test-Path $nrxlang)) { $nrxlang = "C:\arsip-nerx\history\dist\nrxlang_c.exe" }
 Set-Location $PSScriptRoot
 foreach ($n in ($list -split "[ ,]+")) {
     $f = "$PSScriptRoot\uji\$n.nrx"
     $in = "$PSScriptRoot\uji\$n.in"; if (-not (Test-Path $in)) { $in = "NUL" }
-    $asli = cmd /c "type `"$in`" | ..\history\dist\nrxlang_c.exe run `"$f`" 2>&1" | Out-String
+    $asli = cmd /c "type `"$in`" | $nrxlang run `"$f`" 2>&1" | Out-String
     $ec1 = $LASTEXITCODE
     $c = & $comp $f "$PWD\cmp_$n.exe" | Select-Object -Last 1
     if ($c -notmatch "Done") { "GAGAL-KOMPILASI $n : " + ($c -replace '.*Error','Error'); continue }
