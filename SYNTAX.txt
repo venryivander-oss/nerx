@@ -1186,8 +1186,20 @@ Memori mentah:
   poke8(p, off, v)  poke64(p, off, v)  tulis 1 byte / 8 byte
   idiv(a, b)                           pembagian bilangan bulat (hasil int)
 
-Instruksi CPU untuk kernel (belum ada mode tanpa OS; di program Windows /
-Linux biasa langsung crash karena hanya boleh dijalankan kernel):
+Program tanpa OS (tahap awal): nama keluaran berakhiran .efi menghasilkan
+program UEFI x86-64.
+
+    nerx build kernel.nrx -o kernel.efi
+
+- print dan pesan galat tampil di layar firmware; setelah program selesai
+  CPU dihentikan.
+- Memori diambil dari area tetap 32 MB dan tidak pernah dikembalikan (juga
+  tidak oleh delete). Kalau habis: "kernel: memori habis" lalu berhenti.
+- Tidak ada file, argumen, input, maupun lib. Boot services UEFI masih aktif.
+- Coba di VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi folderKerja -jendela
+
+Instruksi CPU untuk kernel (di program Windows / Linux biasa langsung crash
+karena hanya boleh dijalankan kernel):
 
 Semuanya hanya boleh ditulis di dalam blok asm ( ):
 

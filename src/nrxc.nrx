@@ -3538,6 +3538,105 @@ func emitStubLinux()
     ripGlobal("48 89 25", gxSp)
     hex("31 FF BE 00 00 00 10 BA 03 00 00 00 41 BA 22 40 00 00 49 C7 C0 FF FF FF FF 45 31 C9 B8 09 00 00 00 0F 05")
     hex("48 3D 00 F0 FF FF 77 07 48 8D A0 C0 FF FF 0F 48 83 E4 F0")
+# ---- target .efi (tanpa OS): slot IAT diisi stub buatan sendiri saat program mulai.
+# Cetak ke layar firmware UEFI; memori dari area statis (tidak dikembalikan); tidak ada file.
+lock EFI_ARENA = 33554432
+be efiArena = 0                   # posisi disp32 "lea arena" yang ditambal setelah letak data diketahui
+be efiAkhir = 0                   # sama, untuk ujung arena
+
+func pendek(op string) int
+    hex(op)                       # lompatan pendek; jaraknya diisi sesudahnya
+    hex("00")
+    return kur
+
+func isiPendek(dari int, tujuan int)
+    w8(sek(dari - 1), (tujuan - dari + 256) % 256)
+
+func emitStubEfi()
+    add(gNama, "$efiNext")
+    add(gTipe, "int")
+    add(gKunci, 1)
+    be gxNext = len(gNama) - 1
+    add(gNama, "$efiSys")
+    add(gTipe, "int")
+    add(gKunci, 1)
+    be gxSys = len(gNama) - 1
+    # putc: al = satu byte -> ConOut->OutputString (banyak firmware ikut menyalinnya ke COM1)
+    be sPutc = kur
+    hex("0F B6 C0 55 48 89 E5 48 83 E4 F0 48 83 EC 30")
+    hex("89 44 24 20")                    # mov [rsp+0x20], eax   (UTF-16: huruf lalu 0)
+    ripGlobal("48 8B 05", gxSys)          # mov rax, [SystemTable]
+    hex("48 8B 48 40 48 8D 54 24 20 FF 51 08")   # rcx = ConOut; rdx = teks; call OutputString
+    hex("48 89 EC 5D C3")
+    # WriteFile(h, buf, n, &tertulis)
+    be sWrite = kur
+    hex("56 57 53 55 48 89 E5 48 83 E4 F0 48 83 EC 30")
+    hex("4D 85 C9 74 03 4D 89 01")        # if r9: *r9 = r8
+    hex("48 89 D6 4C 89 C7")              # rsi = buf; rdi = n
+    be ulang = kur
+    hex("48 85 FF")
+    be keluarLoop = pendek("74")
+    hex("0F B6 1E 48 FF C6 48 FF CF")     # ebx = *rsi++; rdi--
+    hex("80 FB 0A 75 07 B0 0D E8")        # baris baru: kirim CR dulu
+    relatif(sPutc)
+    hex("88 D8 E8")
+    relatif(sPutc)
+    be balik = pendek("EB")
+    isiPendek(balik, ulang)
+    isiPendek(keluarLoop, kur)
+    hex("B8 01 00 00 00 48 89 EC 5D 5B 5F 5E C3")
+    be sExit = kur                        # ExitProcess: tidak ada tempat kembali, hentikan CPU
+    hex("FA F4 EB FD")
+    be sSatu = kur
+    hex("B8 01 00 00 00 C3")
+    be sNol = kur
+    hex("31 C0 C3")
+    be sMin = kur
+    hex("48 C7 C0 FF FF FF FF C3")
+    # HeapAlloc(heap, flags, ukuran): ambil berurutan dari arena (sudah nol)
+    be sAlloc = kur
+    ripGlobal("48 8B 05", gxNext)
+    hex("48 85 C0 75 07 48 8D 05")
+    be efiArena = kur
+    d32(0)
+    hex("49 83 C0 0F 49 83 E0 F0 49 01 C0 48 8D 15")
+    be efiAkhir = kur
+    d32(0)
+    hex("49 39 D0")                       # cmp r8, rdx
+    be muat = pendek("76")                # jbe: masih muat
+    hex("48 8D 35")                       # lea rsi, [pesan]
+    be posPesan = kur
+    d32(0)
+    be huruf = kur
+    hex("AC 84 C0")                       # al = *rsi++; habis?
+    be habis = pendek("74")
+    hex("E8")
+    relatif(sPutc)
+    be lagi = pendek("EB")
+    isiPendek(lagi, huruf)
+    isiPendek(habis, kur)
+    hex("FA F4 EB FD")                    # berhenti: tidak boleh jalan terus dengan alamat 0
+    tambal(posPesan, kur)
+    for k in range(len("\nkernel: memori habis\n"))
+        w8(sek(kur), ord("\nkernel: memori habis\n", k))
+        be kur += 1
+    w8(sek(kur), 0)
+    be kur += 1
+    isiPendek(muat, kur)
+    ripGlobal("4C 89 05", gxNext)
+    hex("C3")
+    for s in [sSatu, sWrite, sExit, sSatu, sAlloc, sSatu, sMin, sNol, sNol, sSatu, sNol, sNol, sNol, sNol]
+        add(stubAddr, s)
+    # titik masuk: rcx = ImageHandle, rdx = SystemTable
+    be stubStart = kur
+    ripGlobal("48 89 15", gxSys)
+    hex("48 83 EC 28 48 8B 4A 40 FF 51 30 48 83 C4 28")    # ConOut->ClearScreen
+    for k in range(14)
+        hex("48 8D 05")                   # lea rax, [stub]
+        relatif(stubAddr[k])
+        hex("48 89 05")                   # mov [IAT + 8k], rax
+        relatif(OFF_IAT + 8 * k)
+
 # sisipan debugger: kalau nrxDbgCek bilang berhenti, kirim daftar variabel ("nama=nilai" per baris) ke nrxDbgBerhenti
 func dbgHook(baris int, berkas string)
     dorongInt(baris)
@@ -4845,7 +4944,9 @@ func elfDinamis(keluar string, gb int, ukSection int, kurKode int, entL int)
 # ---------------------------------------------------------------- compiler
 func kompilasi(sumber string, keluar string)
     # seperti gcc: keluaran berakhiran .exe = Windows (PE), selain itu = Linux (ELF)
-    be tgtLinux = slice(lower(keluar), -4) != ".exe"
+    # .efi = program UEFI tanpa OS
+    be tgtEfi = slice(lower(keluar), -4) == ".efi"
+    be tgtLinux = slice(lower(keluar), -4) != ".exe" and not tgtEfi
     bacaSumber("prelude.nrx")
     if fileExists(jalurRt("pustaka.nrx"))
         bacaSumber("pustaka.nrx")
@@ -4895,6 +4996,8 @@ func kompilasi(sumber string, keluar string)
         tulisTeks(sek(offN[k] + 2), impNama[k])
     tulisTeks(sek(offDll), "kernel32.dll")
     w8(sek(offNL), 10)
+    if tgtEfi
+        w32(sek(0), 0)                    # tidak ada impor
 
     # --- kode mesin
     be kur = offKode
@@ -4935,6 +5038,10 @@ func kompilasi(sumber string, keluar string)
     if tgtLinux
         emitStubLinux()
         be entLinux = stubStart
+    be entEfi = kur
+    if tgtEfi
+        emitStubEfi()
+        be entEfi = stubStart
     be entri = kur
     hex("55")                             # push rbp
     hex("48 89 E5")                       # mov rbp, rsp
@@ -5202,6 +5309,20 @@ func kompilasi(sumber string, keluar string)
     w32(s + 56, rawData)                  # SizeOfRawData
     w32(s + 60, RAW + rawSection)         # PointerToRawData
     w32(s + 76, 3221225536)               # INIT_DATA | READ | WRITE (0xC0000040)
+
+    if tgtEfi
+        tambal(efiArena, gBase + 8 * len(gNama))
+        tambal(efiAkhir, gBase + 8 * len(gNama) + EFI_ARENA)
+        w32(o + 16, BASE_RVA + entEfi)
+        w16(o + 68, 10)                   # Subsystem = EFI application
+        w16(o + 70, 0)
+        w32(o + 56, BASE_RVA + ratakan(ukSection + EFI_ARENA, 4096))
+        w32(o + 120, 0)                   # tanpa direktori impor / IAT
+        w32(o + 124, 0)
+        w32(o + 208, 0)
+        w32(o + 212, 0)
+        w32(s + 36, 3758096416)           # .text RWX: tabel stub diisi saat mulai
+        w32(s + 48, ukData + EFI_ARENA)
 
     # --- tulis ke disk (byte mentah)
     be h = CreateFileA(keluar, 1073741824, 0, 0, 2, 128, 0)

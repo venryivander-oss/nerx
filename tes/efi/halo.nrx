@@ -1,0 +1,15 @@
+# kernel pertama: tanpa OS, dijalankan firmware UEFI
+print "Halo dari kernel nerx"
+be a list int
+for i in range(1, 11)
+    add(a, i * i)
+print a
+be nama = "nerx"
+print "panjang " nama " = " len(nama)
+asm (
+    cli
+    outByte(1016, 79)
+    outByte(1016, 75)
+    outByte(1016, 10)
+    hlt
+)

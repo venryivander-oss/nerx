@@ -1200,8 +1200,20 @@ Raw memory:
   poke8(p, off, v)  poke64(p, off, v)  write 1 byte / 8 bytes
   idiv(a, b)                           integer division (int result)
 
-CPU instructions for kernels (there is no freestanding mode yet; in a normal
-Windows / Linux program they crash, because only a kernel may run them):
+Programs without an OS (early stage): an output name ending in .efi builds a
+UEFI x86-64 program.
+
+    nerx build kernel.nrx -o kernel.efi
+
+- print and error messages appear on the firmware screen; when the program
+  ends the CPU is halted.
+- Memory comes from a fixed 32 MB area and is never returned (not by delete
+  either). When it runs out: "kernel: memori habis", then it halts.
+- No files, arguments, input or libraries. UEFI boot services are still on.
+- Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela
+
+CPU instructions for kernels (in a normal Windows / Linux program they crash,
+because only a kernel may run them):
 
 All of them may only be written inside an asm ( ) block:
 
