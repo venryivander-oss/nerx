@@ -1186,6 +1186,26 @@ Memori mentah:
   poke8(p, off, v)  poke64(p, off, v)  tulis 1 byte / 8 byte
   idiv(a, b)                           pembagian bilangan bulat (hasil int)
 
+Instruksi CPU untuk kernel (belum ada mode tanpa OS; di program Windows /
+Linux biasa langsung crash karena hanya boleh dijalankan kernel):
+
+Semuanya hanya boleh ditulis di dalam blok asm ( ):
+
+    asm (
+        cli                            # nama instruksi: cli, sti, hlt
+        0F 05                          # selain itu: byte hex apa adanya
+        outByte(1016, 65)
+        hlt
+    )
+    asm ( 90 )                         # satu baris: hanya nama atau hex
+
+  cli  sti  hlt                        matikan / nyalakan interrupt, tidurkan CPU
+  inByte(port)  outByte(port, nilai)   baca / tulis 1 byte di port hardware
+  lgdt(alamat)  lidt(alamat)           pasang GDT / IDT (alamat deskriptor 10 byte)
+
+Di dalam blok boleh be dan pemanggilan fungsi; if, loop, for, func tidak boleh.
+Byte hex tidak diperiksa: byte yang salah membuat program crash.
+
 Mengubah nilai nerx jadi alamat dan sebaliknya:
 
   asInt(x)       alamat string / list / map / json (atau bit double)

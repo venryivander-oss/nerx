@@ -1,0 +1,26 @@
+# instruksi kernel hanya boleh di ring 0, jadi di sini cukup dikompilasi, tidak dijalankan.
+# nop (90) boleh dijalankan di program biasa.
+func jangan(boleh bool)
+    if boleh
+        asm (
+            cli
+            lgdt(0)
+            lidt(0)
+            outByte(1016, 65)
+            print inByte(1021)
+            sti
+            hlt
+        )
+
+jangan(false)
+asm ( 90 90 )
+be x = 5
+asm (
+    90
+    be x = x + 1
+)
+if x == 6
+    asm (
+        90
+    )
+    print "ok"
