@@ -81,7 +81,7 @@
       }
     },
     "declare": {
-      "match": "\\b(be|lock|ex|ffi|delete|errlang|type|init|own)\\b",
+      "match": "\\b(be|lock|ex|ffi|delete|type|init|own)\\b",
       "name": "storage.modifier.nrx"
     },
     "keyword": {

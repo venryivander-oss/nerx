@@ -7,7 +7,17 @@ loop true
     be p = kBaris("nerx> ")
     options p
         option "help"
-            print "help  halo  hitung  clear  reboot  shutdown"
+            print "help  halo  hitung  uptime  tidur  crash  clear  reboot  shutdown"
+        option "uptime"
+            print "jalan " kWaktu() " ms"
+        option "tidur"
+            be mulai = kWaktu()
+            kTidur(2000)
+            print "bangun setelah " kWaktu() - mulai " ms"
+        option "crash"
+            asm (
+                0F 0B                  # ud2: instruksi tidak sah, memicu exception
+            )
         option "halo"
             print "Halo juga!"
         option "hitung"

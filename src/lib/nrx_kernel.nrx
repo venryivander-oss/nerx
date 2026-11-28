@@ -4,7 +4,9 @@
 #   kBaris(prompt)      tunggu satu baris ketikan
 #   kBersih()           kosongkan layar
 #   kMati()  kUlang()   matikan / nyalakan ulang mesin
-# Interrupt dimatikan; keyboard dibaca dengan memeriksa port terus-menerus.
+#   kWaktu()            milidetik sejak kMulai()
+#   kTidur(ms)          tunggu ms milidetik
+# GDT dan IDT sendiri; interrupt timer (PIT, 100 Hz) dan keyboard (PIC).
 # Status disimpan di slot tersembunyi 7: 0 framebuffer, 8 lebar, 16 tinggi, 24 piksel per baris, 32 huruf,
 # 40 x awal, 48 y awal, 56 kolom, 64 baris, 72 kursor x, 80 kursor y, 88 shift
 
@@ -12,7 +14,7 @@ func kMulai()
     be st = _efi(0)
     be bs = peek64(st, 96)
     be con = peek64(st, 64)
-    be s = alloc(96)
+    be s = alloc(128)
     _gset(7, s)
 
     # layar grafis: LocateProtocol(GraphicsOutput)
@@ -22,7 +24,7 @@ func kMulai()
         poke8(guid, i, isi[i])
     be pp = alloc(8)
     if callp(peek64(bs, 320), guid, 0, pp) != 0
-        print "kernel: layar grafis tidak ada"
+        print "kernel: no graphics screen"
         return
     be mode = peek64(peek64(pp, 0), 24)
     be info = peek64(mode, 8)
@@ -70,7 +72,7 @@ func kMulai()
             callp(peek64(bs, 56), ukuran, peta, kunci, ukDesk, versi)
             be lepas = callp(peek64(bs, 232), _efi(1), peek64(kunci, 0))
     if lepas != 0
-        print "kernel: ExitBootServices gagal"
+        print "kernel: ExitBootServices failed"
         return
     asm (
         cli
@@ -86,6 +88,136 @@ func kMulai()
     poke64(s, 64, idiv(tinggi, 19))
     kBersih()
     _efiKait(callback("kTulisByte"))
+    kPasangInterupsi()
+
+# ---- GDT, IDT, PIC, dan timer
+# Slot tersembunyi 7, lanjutan: 96 detak timer, 104 antrean scancode (64 byte), 112 posisi tulis, 120 posisi baca
+
+func kPasangGdt()
+    # null, kode 64-bit (selector 8), data (selector 16)
+    be gdt = alloc(24)
+    # byte akses di bit 40 (kode 0x9A, data 0x92); bit 53 = mode 64-bit
+    poke64(gdt, 8, 154 * 1099511627776 + 32 * 281474976710656)
+    poke64(gdt, 16, 146 * 1099511627776)
+    be d = alloc(16)
+    poke(d, 0, "int16", 23)
+    poke64(d, 2, gdt)
+    asm (
+        lgdt(d)
+        6A 08                          # push 8
+        48 8D 05 03 00 00 00           # lea rax, [lanjut]
+        50                             # push rax
+        48 CB                          # retfq: muat CS baru
+        66 B8 10 00                    # mov ax, 16
+        8E D8 8E C0 8E D0 8E E0 8E E8  # ds es ss fs gs
+    )
+
+func kGerbang(idt int, nomor int, alamat int)
+    be o = nomor * 16
+    poke(idt, o, "int16", alamat & 65535)
+    poke(idt, o + 2, "int16", 8)
+    poke8(idt, o + 4, 0)
+    poke8(idt, o + 5, 142)             # gerbang interrupt, ada, ring 0
+    poke(idt, o + 6, "int16", (alamat >> 16) & 65535)
+    poke(idt, o + 8, "int", (alamat >> 32) & 4294967295)
+    poke(idt, o + 12, "int", 0)
+
+func kIsrGalat()
+    print "\nkernel: CPU exception, halted"
+    asm (
+        cli
+    )
+    loop true
+        asm (
+            hlt
+        )
+
+func kIsrLain()
+    asm (
+        outByte(32, 32)
+    )
+
+func kIsrWaktu()
+    be s = _gget(7)
+    poke64(s, 96, peek64(s, 96) + 1)
+    asm (
+        outByte(32, 32)
+    )
+
+func kIsrKeyboard()
+    be s = _gget(7)
+    be sc = 0
+    asm (
+        be sc = inByte(96)
+    )
+    be t = peek64(s, 112)
+    poke8(peek64(s, 104), t % 64, sc)
+    poke64(s, 112, t + 1)
+    asm (
+        outByte(32, 32)
+    )
+
+func kPasangInterupsi()
+    be s = _gget(7)
+    poke64(s, 104, alloc(64))
+    kPasangGdt()
+    be idt = alloc(4096)
+    be galatP = _isr("kIsrGalat")
+    be lain = _isr("kIsrLain")
+    for i in range(256)
+        if i < 32
+            kGerbang(idt, i, galatP)
+        else
+            kGerbang(idt, i, lain)
+    kGerbang(idt, 32, _isr("kIsrWaktu"))
+    kGerbang(idt, 33, _isr("kIsrKeyboard"))
+    be d = alloc(16)
+    poke(d, 0, "int16", 4095)
+    poke64(d, 2, idt)
+    asm (
+        lidt(d)
+        # PIC: IRQ 0..15 dipindah ke vektor 32..47, hanya timer dan keyboard yang dibuka
+        outByte(32, 17)
+        outByte(160, 17)
+        outByte(33, 32)
+        outByte(161, 40)
+        outByte(33, 4)
+        outByte(161, 2)
+        outByte(33, 1)
+        outByte(161, 1)
+        outByte(33, 252)
+        outByte(161, 255)
+        # PIT: 100 detak per detik
+        outByte(67, 54)
+        outByte(64, 156)
+        outByte(64, 46)
+    )
+    # buang scancode yang tertinggal supaya keyboard bisa memberi interrupt lagi
+    be st = 0
+    be buang = 0
+    asm (
+        be st = inByte(100)
+    )
+    loop st % 2 == 1
+        asm (
+            be buang = inByte(96)
+            be st = inByte(100)
+        )
+    asm (
+        sti
+    )
+
+# milidetik sejak kMulai() (ketelitian 10 ms)
+func kWaktu() int
+    return peek64(_gget(7), 96) * 10
+
+# tidur ms milidetik; CPU istirahat di antara interrupt
+func kTidur(ms int)
+    be sampai = kWaktu() + ms
+    loop kWaktu() < sampai
+        asm (
+            hlt
+        )
 
 func kBersih()
     be s = _gget(7)
@@ -147,18 +279,16 @@ func kTulisByte(c int)
         if peek64(s, 72) >= peek64(s, 56)
             kBarisBaru()
 
-# satu byte scancode dari keyboard (menunggu)
+# satu byte scancode dari antrean keyboard (menunggu; CPU tidur sampai ada interrupt)
 func kScancode() int
-    be st = 0
-    loop st % 2 == 0
+    be s = _gget(7)
+    loop peek64(s, 120) == peek64(s, 112)
         asm (
-            be st = inByte(100)
+            hlt
         )
-    be sc = 0
-    asm (
-        be sc = inByte(96)
-    )
-    return sc
+    be b = peek64(s, 120)
+    poke64(s, 120, b + 1)
+    return peek8(peek64(s, 104), b % 64) & 255
 
 func kTombol() string
     be s = _gget(7)
@@ -199,16 +329,48 @@ func kBaris(prompt string) string
     return hasil
 
 func kReset(jenis int)
+    asm (
+        cli
+    )
     be rs = peek64(_efi(0), 88)
     callp(peek64(rs, 104), jenis, 0, 0, 0)
 
+# alamat tabel ACPI "FADT" (isi alamat port daya), 0 kalau tidak ada
+func kFadt() int
+    be st = _efi(0)
+    be daftar = peek64(st, 112)
+    for i in range(peek64(st, 104))
+        be e = daftar + i * 24
+        # 2288576625 = 4 byte pertama GUID ACPI 2.0
+        if peek(e, 0, "int") & 4294967295 == 2288576625
+            be xsdt = peek64(peek64(e, 16), 24)
+            for k in range(int((peek(xsdt, 4, "int") - 36) / 8))
+                be t = peek64(xsdt, 36 + k * 8)
+                # 1346584902 = teks "FACP"
+                if peek(t, 0, "int") == 1346584902
+                    return t
+    return 0
+
+# matikan lewat ACPI: tulis "tidur S5" ke port daya yang disebut tabel firmware
 func kMati()
-    # ResetSystem(shutdown) menggantung di firmware VirtualBox: pakai port daya VirtualBox dulu
-    asm (
-        66 BA 04 40                    # mov dx, 0x4004
-        66 B8 00 34                    # mov ax, 0x3400
-        66 EF                          # out dx, ax
-    )
+    be fadt = kFadt()
+    if fadt != 0
+        be port = peek(fadt, 64, "int")
+        be dsdt = peek(fadt, 40, "int") & 4294967295
+        for k in range(peek(dsdt, 4, "int") - 8)
+            # 1597330271 = teks "_S5_"; isinya paket AML, angka pertama = jenis tidur
+            if peek(dsdt, k, "int") == 1597330271
+                # lewati "_S5_", kode paket, panjang (1..4 byte), dan jumlah isi
+                be p = k + 7 + int((peek8(dsdt, k + 5) & 255) / 64)
+                be jenis = peek8(dsdt, p) & 255
+                if jenis == 10
+                    be jenis = peek8(dsdt, p + 1) & 255
+                asm (
+                    cli
+                    outWord(port, jenis * 1024 + 8192)
+                )
+                break
+    # cadangan kalau ACPI tidak ada (ResetSystem menggantung di firmware VirtualBox)
     kReset(2)
 
 func kUlang()

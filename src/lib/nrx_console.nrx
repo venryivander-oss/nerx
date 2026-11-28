@@ -142,7 +142,7 @@ func runCommand(perintah string) string
     poke64(sa, 16, 1)                     # bInheritHandle
     be pipa = alloc(16)
     if callp(dllFn(k32, "CreatePipe"), pipa, pipa + 8, sa, 0) == 0
-        _lempar("runCommand: perintah tidak bisa dijalankan")
+        _lempar("runCommand: the command cannot be run")
     be baca = peek64(pipa, 0)
     be tulis = peek64(pipa, 8)
     callp(dllFn(k32, "SetHandleInformation"), baca, 1, 0)      # ujung baca tidak diwariskan
@@ -158,7 +158,7 @@ func runCommand(perintah string) string
     callp(dllFn(k32, "CloseHandle"), tulis)
     if ok == 0
         callp(dllFn(k32, "CloseHandle"), baca)
-        _lempar("runCommand: perintah tidak bisa dijalankan")
+        _lempar("runCommand: the command cannot be run")
     be hasil = ""
     be buf = alloc(4096)
     be got = alloc(8)

@@ -1079,103 +1079,6 @@ func str__map_bool(m map bool) string
     return koleksiStr__map_bool(m)
 # cetak galat yang tidak tertangkap, format sama dengan Nerx: error E#### in berkas:baris: pesan
 
-# terjemahan pesan error ke Indonesia (errlang = id): tabel "kode|indonesia|inggris" dari src\nrx_msgs
-func nrxIsiTemplate(idT string, enT string, pesan string) string
-    be segs list string
-    be cur = ""
-    be i = 0
-    loop i < len(enT)
-        if substr(enT, i, 1) == "%" and i + 1 < len(enT) and contains("sdc", substr(enT, i + 1, 1))
-            add(segs, cur)
-            be cur = ""
-            be i += 2
-        else
-            be cur = cur + substr(enT, i, 1)
-            be i += 1
-    add(segs, cur)
-    if len(segs) == 1
-        return idT
-    if substr(pesan, 0, len(segs[0])) != segs[0]
-        return pesan
-    be args list string
-    be pos = len(segs[0])
-    for k in range(1, len(segs))
-        be nxt = segs[k]
-        if k == len(segs) - 1
-            if nxt != "" and slice(pesan, len(pesan) - len(nxt)) != nxt
-                return pesan
-            add(args, slice(pesan, pos, len(pesan) - len(nxt)))
-        else
-            be ix = indexOf(slice(pesan, pos), nxt)
-            if ix < 0
-                return pesan
-            add(args, slice(pesan, pos, pos + ix))
-            be pos = pos + ix + len(nxt)
-    be hasil = ""
-    be j = 0
-    be ai = 0
-    loop j < len(idT)
-        if substr(idT, j, 1) == "%" and j + 1 < len(idT) and contains("sdc", substr(idT, j + 1, 1))
-            be hasil = hasil + args[ai]
-            be ai += 1
-            be j += 2
-        else
-            be hasil = hasil + substr(idT, j, 1)
-            be j += 1
-    return hasil
-
-func nrxTerjemahTabel(tabel list string, kode int, pesan string) string
-    be pref = str(kode) + "|"
-    for e in tabel
-        if substr(e, 0, len(pref)) == pref
-            be bag = split(e, "|")
-            return nrxIsiTemplate(bag[1], bag[2], pesan)
-    return pesan
-func nrxTabelId() list string
-    be r list string
-    add(r, "5|%s di-lock, nilainya tidak bisa diubah|%s is locked, its value cannot be changed")
-    add(r, "24|tidak bisa dibagi dengan nol|cannot divide by zero")
-    add(r, "241|fungsi %s harus mengembalikan %s, tapi tidak ada return|function %s must return %s, but there is no return")
-    add(r, "26|index %d di luar list (isi list ada %d)|index %d is outside the list (the list has %d items)")
-    add(r, "29|index %d di luar teks (panjang teks %d)|index %d is outside the text (text length is %d)")
-    add(r, "360|pow: bilangan bulat dengan pangkat negatif menghasilkan pecahan, pakai basis desimal, misalnya pow(2.0, -1)|pow: a whole-number base with a negative exponent gives a fraction, use a decimal base, for example pow(2.0, -1)")
-    add(r, "361|pow: hasilnya terlalu besar untuk bilangan bulat, pakai basis desimal, misalnya pow(2.0, 70)|pow: the result is too large for a whole number, use a decimal base, for example pow(2.0, 70)")
-    add(r, "362|%s(): \"%s\" terlalu besar untuk bilangan bulat|%s(): \"%s\" is too large for a whole number")
-    add(r, "370|asersi gagal: %s|assertion failed: %s")
-    add(r, "371|asersi gagal|assertion failed")
-    add(r, "28|key \"%s\" tidak ada di map (cek dulu dengan contains(map, \"%s\"))|key \"%s\" is not in the map (check first with contains(map, \"%s\"))")
-    add(r, "42|%s(): \"%s\" bukan angka|%s(): \"%s\" is not a number")
-    add(r, "44|%s: isinya di-lock, tidak bisa diubah|%s: its contents are locked and cannot be changed")
-    add(r, "46|takeLast: list sudah kosong|takeLast: the list is already empty")
-    add(r, "49|range: langkah tidak boleh 0|range: step cannot be 0")
-    add(r, "51|sqrt: tidak bisa akar dari angka negatif|sqrt: cannot take the square root of a negative number")
-    add(r, "56|replace: teks yang dicari tidak boleh kosong|replace: the text to find cannot be empty")
-    add(r, "81|%s di-lock, isinya tidak bisa diubah|%s is locked, its contents cannot be changed")
-    add(r, "134|%s: file %s tidak ditemukan atau tidak bisa dibuka|%s: file %s not found or cannot be opened")
-    add(r, "135|%s: file %s tidak bisa ditulis|%s: file %s cannot be written")
-    add(r, "152|choice: list masih kosong|choice: the list is empty")
-    add(r, "199|gambar %s tidak ditemukan atau formatnya tidak didukung (pakai PNG, JPG, atau BMP)|image %s not found or its format is not supported (use PNG, JPG, or BMP)")
-    add(r, "319|listFiles: folder %s tidak ditemukan|listFiles: folder %s not found")
-    add(r, "321|replaceInFile: teks yang dicari tidak boleh kosong|replaceInFile: the text to find cannot be empty")
-    return r
-
-# errlang: slot tersembunyi 15 = 1 (id) / 2 (en) kalau diatur di sumber, 0 = ikut bahasa Windows
-func nrxBahasaId() bool
-    be m = _gget(15)
-    if m == 1
-        return true
-    if m == 2
-        return false
-    be fb = dllFn("kernel32.dll", "GetUserDefaultUILanguage")
-    if fb == 0
-        return false                      # bukan Windows: pesan bahasa Inggris
-    return callp(fb) % 1024 == 33
-
-func nrxTerjemah(pesan string, kode int) string
-    if kode <= 0 or not nrxBahasaId()
-        return pesan
-    return nrxTerjemahTabel(nrxTabelId(), kode, pesan)
-
 func nrxTrace(pesan string)
     print pesan
 
@@ -1284,10 +1187,7 @@ func nrxGalat(pesan string, kode int, baris int, berkas string)
             be ks = "0" + ks
         be s = s + " E" + ks
     if baris > 0
-        if nrxBahasaId()
-            be s = s + " di " + berkas + ":" + str(baris)
-        else
-            be s = s + " in " + berkas + ":" + str(baris)
+        be s = s + " in " + berkas + ":" + str(baris)
     be s = s + ": " + pesan
     print s
 func arrayDariI(l list int) list double

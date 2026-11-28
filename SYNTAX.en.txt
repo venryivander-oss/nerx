@@ -87,20 +87,10 @@ Escapes inside text:
 Write file paths with / (for example "C:/data/a.txt"), because \n in
 "C:\new" is read as a new line.
 
-Error message language:
+Error messages are in English. Most have a code that can be searched, for
+example:
 
-    errlang = en                 # errors in English
-    errlang = id                 # errors in Indonesian
-
-- Without errlang, the language follows Windows: Indonesian Windows gets
-  Indonesian errors, any other language gets English.
-- errlang is only allowed in the main file, at the far left. It applies to
-  the whole program, including files pulled in with im.
-- Every error has the same code in every language, for example:
-      error E0003 in game.nrx:5: variable skor has not been created
-      error E0003 di game.nrx:5: variabel skor belum dibuat
-  The code can be searched online even when the message is in another
-  language.
+    error E0003 in game.nrx:5: variable skor has not been created
 
 
 ==============================================================================
@@ -1211,10 +1201,13 @@ UEFI x86-64 program.
   either). When it runs out: "kernel: memori habis", then it halts.
 - No files, arguments, ask, or any library other than nrx_kernel.
 - lib nrx_kernel: kMulai() leaves the firmware (ExitBootServices); after it
-  print draws to the screen itself. kTombol(), kBaris(prompt) read a PS/2
-  keyboard (US layout, no interrupts); kBersih() clears, kMati() powers off,
-  kUlang() reboots. Without kMulai() UEFI boot services stay on. Example:
-  tes\efi\shell.nrx (kMati is only tested in VirtualBox).
+  print draws to the screen itself, and the kernel installs its own GDT, IDT
+  and a 100 Hz timer. kTombol(), kBaris(prompt) read a PS/2 keyboard through
+  interrupts (US layout); kWaktu() is milliseconds since kMulai(), kTidur(ms)
+  waits; kBersih() clears, kMati() powers off (ACPI), kUlang() reboots. A CPU
+  exception prints "kernel: CPU exception, berhenti" and halts. Without
+  kMulai() UEFI boot services stay on. Example: tes\efi\shell.nrx (only
+  tested in VirtualBox, not on real hardware).
 - Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela
 
 CPU instructions for kernels (in a normal Windows / Linux program they crash,
@@ -1232,6 +1225,7 @@ All of them may only be written inside an asm ( ) block:
 
   cli  sti  hlt                        disable / enable interrupts, halt the CPU
   inByte(port)  outByte(port, value)   read / write 1 byte on a hardware port
+  outWord(port, value)                 write 2 bytes to a hardware port
   lgdt(address)  lidt(address)         load the GDT / IDT (address of a 10-byte descriptor)
 
 Inside the block be and function calls are allowed; if, loop, for, func are not.

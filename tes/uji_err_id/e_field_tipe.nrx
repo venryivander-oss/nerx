@@ -1,5 +1,0 @@
-errlang = id
-type P
-    a int
-be p = P(1)
-be p.a = "x"

@@ -86,19 +86,10 @@ Escape di dalam teks:
 Tulis path file dengan / (contoh "C:/data/a.txt"), karena \n di "C:\new"
 terbaca sebagai baris baru.
 
-Bahasa pesan error:
+Pesan error ditulis dalam bahasa Inggris. Kebanyakan punya kode yang bisa
+dicari, contoh:
 
-    errlang = en                 # error dalam bahasa Inggris
-    errlang = id                 # error dalam bahasa Indonesia
-
-- Tanpa errlang, bahasanya mengikuti bahasa Windows: Windows berbahasa
-  Indonesia mendapat error bahasa Indonesia, bahasa lain mendapat Inggris.
-- errlang hanya boleh di file utama, paling kiri. Berlaku untuk seluruh
-  program, termasuk file yang di-im.
-- Setiap error punya kode yang sama di semua bahasa, contoh:
-      error E0003 di game.nrx:5: variabel skor belum dibuat
-      error E0003 in game.nrx:5: variable skor has not been created
-  Kode ini bisa dicari di internet walau pesannya beda bahasa.
+    error E0003 in game.nrx:5: variable skor has not been created
 
 
 ==============================================================================
@@ -1197,10 +1188,13 @@ program UEFI x86-64.
   tidak oleh delete). Kalau habis: "kernel: memori habis" lalu berhenti.
 - Tidak ada file, argumen, ask, maupun lib lain selain nrx_kernel.
 - lib nrx_kernel: kMulai() melepas firmware (ExitBootServices), sesudahnya
-  print menggambar sendiri ke layar. kTombol(), kBaris(prompt) membaca keyboard
-  PS/2 (huruf US, tanpa interrupt); kBersih(), kMati(), kUlang(). Tanpa
-  kMulai() boot services UEFI masih aktif. Contoh: tes\efi\shell.nrx
-  (kMati baru diuji di VirtualBox).
+  print menggambar sendiri ke layar, dan kernel memasang GDT, IDT, serta timer
+  100 Hz sendiri. kTombol(), kBaris(prompt) membaca keyboard PS/2 lewat
+  interrupt (huruf US); kWaktu() = milidetik sejak kMulai(), kTidur(ms) =
+  tunggu; kBersih() hapus layar, kMati() matikan (ACPI), kUlang() reboot.
+  CPU exception mencetak "kernel: CPU exception, berhenti" lalu berhenti.
+  Tanpa kMulai() boot services UEFI masih aktif. Contoh: tes\efi\shell.nrx
+  (baru diuji di VirtualBox, belum di hardware asli).
 - Coba di VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi folderKerja -jendela
 
 Instruksi CPU untuk kernel (di program Windows / Linux biasa langsung crash
@@ -1218,6 +1212,7 @@ Semuanya hanya boleh ditulis di dalam blok asm ( ):
 
   cli  sti  hlt                        matikan / nyalakan interrupt, tidurkan CPU
   inByte(port)  outByte(port, nilai)   baca / tulis 1 byte di port hardware
+  outWord(port, nilai)                 tulis 2 byte ke port hardware
   lgdt(alamat)  lidt(alamat)           pasang GDT / IDT (alamat deskriptor 10 byte)
 
 Di dalam blok boleh be dan pemanggilan fungsi; if, loop, for, func tidak boleh.

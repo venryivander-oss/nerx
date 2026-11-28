@@ -99,10 +99,8 @@ type      Player(&quot;Budi&quot;, 100)            (see section 8)</pre>
 \&quot;    quote
 \\    backslash</pre>
 <p>Write file paths with / (for example &quot;C:/data/a.txt&quot;), because \n in &quot;C:\new&quot; is read as a new line.</p>
-<p>Error message language:</p>
-<pre class="prog">errlang = en                 # errors in English
-errlang = id                 # errors in Indonesian</pre>
-<ul><li>Without errlang, the language follows Windows: Indonesian Windows gets Indonesian errors, any other language gets English.</li><li>errlang is only allowed in the main file, at the far left. It applies to the whole program, including files pulled in with im.</li><li>Every error has the same code in every language, for example: error E0003 in game.nrx:5: variable skor has not been created error E0003 di game.nrx:5: variabel skor belum dibuat The code can be searched online even when the message is in another language.</li></ul>
+<p>Error messages are in English. Most have a code that can be searched, for example:</p>
+<pre class="prog">error E0003 in game.nrx:5: variable skor has not been created</pre>
 </section>
 <section class="part" data-part>
 <h2 id="variables">Variables</h2>
@@ -782,6 +780,23 @@ poke(p, off, kind, value)            read / write a typed value at p + off
 peek8(p, off)  peek64(p, off)        read 1 byte / 8 bytes
 poke8(p, off, v)  poke64(p, off, v)  write 1 byte / 8 bytes
 idiv(a, b)                           integer division (int result)</pre>
+<p>Programs without an OS (early stage): an output name ending in .efi builds a UEFI x86-64 program.</p>
+<pre class="prog">nerx build kernel.nrx -o kernel.efi</pre>
+<ul><li>print and error messages appear on the firmware screen; when the program ends the CPU is halted.</li><li>Memory comes from a fixed 32 MB area and is never returned (not by delete either). When it runs out: &quot;kernel: memori habis&quot;, then it halts.</li><li>No files, arguments, ask, or any library other than nrx_kernel.</li><li>lib nrx_kernel: kMulai() leaves the firmware (ExitBootServices); after it print draws to the screen itself, and the kernel installs its own GDT, IDT and a 100 Hz timer. kTombol(), kBaris(prompt) read a PS/2 keyboard through interrupts (US layout); kWaktu() is milliseconds since kMulai(), kTidur(ms) waits; kBersih() clears, kMati() powers off (ACPI), kUlang() reboots. A CPU exception prints &quot;kernel: CPU exception, berhenti&quot; and halts. Without kMulai() UEFI boot services stay on. Example: tes\efi\shell.nrx (only tested in VirtualBox, not on real hardware).</li><li>Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela</li></ul>
+<p>CPU instructions for kernels (in a normal Windows / Linux program they crash, because only a kernel may run them):</p>
+<p>All of them may only be written inside an asm ( ) block:</p>
+<pre class="prog">asm (
+    cli                            # instruction names: cli, sti, hlt
+    0F 05                          # anything else: raw hex bytes
+    outByte(1016, 65)
+    hlt
+)
+asm ( 90 )                         # one line: names or hex only</pre>
+<pre class="ref">cli  sti  hlt                        disable / enable interrupts, halt the CPU
+inByte(port)  outByte(port, value)   read / write 1 byte on a hardware port
+outWord(port, value)                 write 2 bytes to a hardware port
+lgdt(address)  lidt(address)         load the GDT / IDT (address of a 10-byte descriptor)</pre>
+<p>Inside the block be and function calls are allowed; if, loop, for, func are not. Hex bytes are not checked: a wrong byte crashes the program.</p>
 <p>Turning nerx values into addresses and back:</p>
 <pre class="ref">asInt(x)       address of a string / list / map / json (or the bits of a double)
 asString(p)    string at an address     asListI(p)  list int

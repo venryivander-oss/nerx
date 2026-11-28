@@ -1,3 +1,0 @@
-errlang = id
-be xs = [1]
-print xs - 1

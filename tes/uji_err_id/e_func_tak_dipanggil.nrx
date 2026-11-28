@@ -1,4 +1,0 @@
-errlang = id
-func f() int
-    return "a"
-print 1

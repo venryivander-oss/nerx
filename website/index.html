@@ -118,12 +118,11 @@ fib(25) = 75025
     <div class="wrap check">
       <figure class="code" aria-label="Example: a type error caught before the program runs">
         <figcaption class="code-head"><span>types.nrx</span></figcaption>
-        <pre data-lang="nerx">errlang = en
-be score = 10
+        <pre data-lang="nerx">be score = 10
 print "starting..."
 be score += 0.5</pre>
         <pre class="out"><span class="cmd">nerx run types.nrx</span>
-<span class="tk-err">error E0229 in types.nrx:4: score has type int,
+<span class="tk-err">error E0229 in types.nrx:3: score has type int,
 it cannot hold a decimal number; use int(...) to round down</span></pre>
       </figure>
       <div>
@@ -132,7 +131,7 @@ it cannot hold a decimal number; use int(...) to round down</span></pre>
         <ul>
           <li>A variable keeps the kind it was created with. <code>5</code> is an int, <code>2.5</code> is a double.</li>
           <li>Lists and maps hold one kind of item. Mixed data gets a <code>type</code>.</li>
-          <li>Every error has a code, like <code>E0229</code>, and reads in English or Indonesian with <code>errlang</code>.</li>
+          <li>Every error has a code, like <code>E0229</code> that you can search for.</li>
         </ul>
       </div>
     </div>

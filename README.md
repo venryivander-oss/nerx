@@ -63,7 +63,7 @@ nerx debug file.nrx                       step through the program, set breakpoi
   keyboard, sound, files, json, random numbers, console).
 - `ffi` to call functions in Windows DLLs directly, including structs
   (buffers) and callbacks.
-- Error messages in Indonesian or English (`errlang = id` / `en`).
+- Error messages with searchable codes (such as `E0229`).
 
 The full list is in [SYNTAX.en.txt](SYNTAX.en.txt) (Indonesian: [SYNTAX.txt](SYNTAX.txt)),
 and a complete example is in [contoh_fitur.nrx](contoh/contoh_fitur.nrx).
