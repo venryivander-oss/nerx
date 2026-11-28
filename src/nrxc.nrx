@@ -1890,6 +1890,18 @@ func panggil(nama string) string
         ripGlobal("48 8D 05", efiSlot)
         hex("48 8B 04 C8 50")             # push [rax + rcx*8]
         return "int"
+    if nama == "_copy"
+        # _copy(tujuan, asal, byte): salin memori sekaligus (rep movsb)
+        if n != 3 or tipeArg[0] != "int" or tipeArg[1] != "int" or tipeArg[2] != "int"
+            galat("_copy(target int, source int, bytes int)")
+        hex("59 5A 58 56 57 48 89 D6 48 89 C7 FC F3 A4 5F 5E 6A 00")
+        return "int"
+    if nama == "_fill32"
+        # _fill32(tujuan, nilai, banyak): isi "banyak" kata 4 byte (rep stosd)
+        if n != 3 or tipeArg[0] != "int" or tipeArg[1] != "int" or tipeArg[2] != "int"
+            galat("_fill32(target int, value int, count int)")
+        hex("59 58 5A 57 48 89 D7 FC F3 AB 5F 6A 00")
+        return "int"
     if nama == "_efiMemori"
         # _efiMemori(awal, byte): blok baru sesudah ini diambil dari daerah itu (untuk lib nrx_kernel)
         if n != 2 or tipeArg[0] != "int" or tipeArg[1] != "int" or efiSlot < 0

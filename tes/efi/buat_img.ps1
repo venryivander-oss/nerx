@@ -20,12 +20,35 @@ $panjang = [Text.Encoding]::ASCII.GetBytes(((1..150 | ForEach-Object { "baris ke
 $n = [int][Math]::Ceiling($data.Length / $ukK)
 $kData = 4 + $n; $kHalo = $kData + 1; $kPanjang = $kHalo + 1
 $nP = [int][Math]::Ceiling($panjang.Length / $ukK)
-# FAT: klaster 2 = EFI, 3 = BOOT, 4.. = program, lalu DATA, HALO.TXT, PANJANG.TXT
+# WALL.BMP: pakai tes\efi\wallpaper.bmp kalau ada (BMP 24/32 bit), kalau tidak digambar di sini
+$sendiri = Join-Path $PSScriptRoot "wallpaper.bmp"
+if (Test-Path $sendiri) { $wall = [IO.File]::ReadAllBytes($sendiri) }
+else {
+    Add-Type -AssemblyName System.Drawing
+    $bm = New-Object System.Drawing.Bitmap 640, 480, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [System.Drawing.Graphics]::FromImage($bm); $g.SmoothingMode = "AntiAlias"
+    function Warna($r, $gr, $b) { [System.Drawing.Color]::FromArgb($r, $gr, $b) }
+    function Titik($xy) { for ($i = 0; $i -lt $xy.Count; $i += 2) { New-Object System.Drawing.Point $xy[$i], $xy[$i + 1] } }
+    $g.PixelOffsetMode = "HighQuality"   # tanpa ini tepi kiri dan atas jadi garis samar
+    # kotak gradasi dibuat sedikit lebih besar supaya warnanya tidak berulang di tepi
+    $kotak = New-Object System.Drawing.Rectangle -2, -2, 644, 484
+    $langit = New-Object System.Drawing.Drawing2D.LinearGradientBrush $kotak, (Warna 24 20 58), (Warna 232 128 106), 90
+    $g.FillRectangle($langit, $kotak)
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush (Warna 255 214 140)), 400, 220, 120, 120)
+    $g.FillPolygon((New-Object System.Drawing.SolidBrush (Warna 90 62 112)), [System.Drawing.Point[]](Titik @(0,370, 130,240, 250,360, 380,280, 520,385, 640,290, 640,480, 0,480)))
+    $g.FillPolygon((New-Object System.Drawing.SolidBrush (Warna 52 38 82)), [System.Drawing.Point[]](Titik @(0,415, 90,335, 220,430, 330,355, 470,440, 570,370, 640,415, 640,480, 0,480)))
+    $g.FillPolygon((New-Object System.Drawing.SolidBrush (Warna 24 20 44)), [System.Drawing.Point[]](Titik @(0,450, 180,405, 360,470, 500,430, 640,465, 640,480, 0,480)))
+    $ms = New-Object IO.MemoryStream; $bm.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp); $wall = $ms.ToArray()
+    $g.Dispose(); $bm.Dispose()
+}
+$kWall = $kPanjang + $nP
+$nW = [int][Math]::Ceiling($wall.Length / $ukK)
+# FAT: klaster 2 = EFI, 3 = BOOT, 4.. = program, lalu DATA, HALO.TXT, PANJANG.TXT, WALL.BMP
 function Rantai($o, $awal, $banyak) { for ($k = 0; $k -lt $banyak; $k++) { $v = if ($k -eq $banyak - 1) { 0xFFFF } else { $awal + $k + 1 }; Put16 ($o + 2 * ($awal + $k)) $v } }
 foreach ($f in 0, 1) {
     $o = (1 + $f * $fatSek) * 512
     Put16 $o 0xFFF8; Put16 ($o + 2) 0xFFFF; Put16 ($o + 4) 0xFFFF; Put16 ($o + 6) 0xFFFF
-    Rantai $o 4 $n; Rantai $o $kData 1; Rantai $o $kHalo 1; Rantai $o $kPanjang $nP
+    Rantai $o 4 $n; Rantai $o $kData 1; Rantai $o $kHalo 1; Rantai $o $kPanjang $nP; Rantai $o $kWall $nW
 }
 function Entri($o, $nama, $atribut, $klaster, $ukuran) { PutTeks $o $nama; $d[$o + 11] = $atribut; Put16 ($o + 26) $klaster; Put32 ($o + 28) $ukuran }
 function Klaster($k) { return ($awalData + ($k - 2) * $perKlaster) * 512 }
@@ -33,6 +56,8 @@ $akar = (1 + 2 * $fatSek) * 512
 Entri $akar "EFI        " 0x10 2 0
 Entri ($akar + 32) "HALO    TXT" 0x20 $kHalo $halo.Length
 Entri ($akar + 64) "DATA       " 0x10 $kData 0
+Entri ($akar + 96) "WALL    BMP" 0x20 $kWall $wall.Length
+[Array]::Copy($wall, 0, $d, (Klaster $kWall), $wall.Length)
 $o = Klaster 2
 Entri $o ".          " 0x10 2 0; Entri ($o + 32) "..         " 0x10 0 0; Entri ($o + 64) "BOOT       " 0x10 3 0
 $o = Klaster 3

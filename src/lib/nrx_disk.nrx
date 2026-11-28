@@ -199,7 +199,16 @@ func dIsiSektor(lba int, cari string) int
             be folder = dByte(e, 11) & 16 != 0
             if cari == ""
                 if nama != "." and nama != ".."
-                    if folder
+                    if peek64(s, 96) != 0
+                        # dikumpulkan untuk kDaftar
+                        be daftar = asListS(peek64(s, 96))
+                        be ukuran = asListI(peek64(s, 104))
+                        if folder
+                            add(daftar, nama + "/")
+                        else
+                            add(daftar, nama)
+                        add(ukuran, dAngka(e, 28))
+                    else if folder
                         print nama "/"
                     else
                         print nama "  " dAngka(e, 28) " bytes"
@@ -253,6 +262,19 @@ func kLs(path string)
             return
     print "ls: folder not found: " path
 
+# isi folder ke dalam dua list: nama (folder diakhiri "/") dan ukurannya
+func kDaftar(path string, nama list string, ukuran list int) bool
+    if not dBuka(path)
+        return false
+    be s = _gget(6)
+    if peek64(s, 88) != 1
+        return false
+    poke64(s, 96, asInt(nama))
+    poke64(s, 104, asInt(ukuran))
+    dFolder(peek64(s, 72), "")
+    poke64(s, 96, 0)
+    return true
+
 func kAdaFile(path string) bool
     if not dBuka(path)
         return false
@@ -273,11 +295,11 @@ func kBacaFile(path string) string
                 if not dSektor(dKlasterLba(k) + i)
                     print "disk: read failed: " path
                     return ""
-                be b = peek64(s, 24)
-                for j in range(512)
-                    if pos < ukuran
-                        poke8(hasil, 8 + pos, peek8(b, j))
-                        be pos += 1
+                be ambil = ukuran - pos
+                if ambil > 512
+                    be ambil = 512
+                _copy(hasil + 8 + pos, peek64(s, 24), ambil)
+                be pos += ambil
         be k = dBerikut(k)
     return asString(hasil)
 

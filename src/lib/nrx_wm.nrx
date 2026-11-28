@@ -1,182 +1,270 @@
-# nrx_wm: tiling window manager kecil ala i3. Untuk program .efi, dipakai bersama lib nrx_kernel.
-#   wMulai(prompt)   ambil alih layar (sesudah kMulai()); print selanjutnya masuk ke pane
-#   wBaris()         tunggu satu baris perintah dari pane yang sedang fokus
-#   wBersih()        kosongkan pane tempat perintah dijalankan
+# nrx_wm: desktop kecil: jendela tiling ala i3 dan floating, bar, wallpaper, file manager.
+# Untuk program .efi, dipakai bersama lib nrx_kernel dan lib nrx_disk.
+#   wMulai(prompt)    ambil alih layar (sesudah kMulai() dan kDisk()); print masuk ke terminal
+#   wBaris()          tunggu satu baris perintah dari terminal; jendela lain diurus sendiri
+#   wBersih()         kosongkan terminal tempat perintah dijalankan
+#   wWallpaper(path)  ganti wallpaper dari file BMP di disk; false kalau tidak bisa
+#   wFiles()          buka file manager
 # Tombol (tahan Alt):
-#   Enter            pane baru          V / B          pane berikutnya di bawah / di samping
-#   H J K L, panah   pindah fokus       Shift+Q        tutup pane
-#   F                layar penuh        1 2 3 4        workspace
+#   Enter             terminal tiling      E             file manager
+#   Space             floating / tiling    F             layar penuh
+#   V / B             pane berikutnya di bawah / di samping
+#   H J K L, panah    pindah fokus         Shift+HJKL    geser jendela floating
+#   Shift+Q           tutup jendela        1 2 3 4       workspace
+#   geser dengan mouse (tombol kiri)       pindahkan jendela dari mana saja
+# Mouse: geser judul untuk memindahkan, sudut kanan bawah untuk ukuran, tombol ^ dan x di judul.
+# File manager: klik memilih, klik dua kali membuka; panah, Enter, Backspace juga bisa.
 #
-# Status di slot tersembunyi 5: 0 workspace aktif, 8.. akar 4 workspace, 40.. daun fokus,
-# 72.. layar penuh, 104 pane keluaran, 112 prompt, 120 perlu prompt, 128 perlu gambar ulang,
-# 136 waktu gambar terakhir, 144 Alt ditekan, 152 Shift ditekan, 160 detik di bar,
-# 168 arah pane berikutnya (0 otomatis, 1 samping, 2 bawah)
-# Node pohon: 0 jenis (0 daun, 1 berdampingan, 2 bertumpuk), 8 anak a, 16 anak b, 24 induk, 32 pane
-# Pane: 0 teks (200 baris x 160), 8 nomor baris terakhir, 16 kolom kursor, 24 ketikan, 32 panjangnya,
-# 40 x, 48 y, 56 lebar, 64 tinggi (piksel), 72 kolom, 80 baris, 88 terlihat
+# Status di slot tersembunyi 5: 0 workspace, 8.. akar pohon 4 workspace, 40.. jendela fokus,
+# 72.. layar penuh, 104 terminal keluaran, 112 prompt, 120 perlu prompt, 128 perlu gambar ulang,
+# 136 waktu gambar terakhir, 144 Alt, 152 Shift, 160 detik di bar, 168 arah pane berikutnya,
+# 176.. daftar jendela floating 4 workspace, 208 buffer layar, 216 wallpaper, 224 mouse x,
+# 232 mouse y, 240 tombol mouse, 248 nomor byte paket, 256.. 3 byte paket, 280 tulis kejadian,
+# 288 baca kejadian, 296 antrean kejadian (32 x 24 byte), 304 jenis geser (1 pindah, 2 ukuran,
+# 3 menunggu lepas dari tiling), 312 jendela yang digeser, 320/328 selisih geser,
+# 336/344 posisi kursor di layar, 352 waktu klik, 360 baris klik, 368 jendela klik,
+# 376 hitungan jendela baru, 384 folder di sidebar, 392 lebar layar, 400 tinggi layar
+# Node pohon: 0 jenis (0 daun, 1 berdampingan, 2 bertumpuk), 8 anak a, 16 anak b, 24 induk, 32 jendela
+# Jendela: 0 teks terminal (200 baris x 160), 8 baris terakhir, 16 kolom kursor, 24 ketikan,
+# 32 panjangnya, 40 x, 48 y, 56 lebar, 64 tinggi, 72 kolom, 80 baris, 88 judul,
+# 96 jenis (0 terminal, 1 file, 2 teks, 3 gambar), 104 floating, 112/120/128/136 kotak floating,
+# 144 path, 152 nama-nama, 160 ukuran-ukuran, 168 pilihan, 176 gulir, 184 baris-baris teks,
+# 192 piksel gambar, 200/208 lebar/tinggi gambar
 
-# ---- menggambar
+# ---- menggambar ke buffer di RAM
+func wLebar() int
+    return peek64(_gget(5), 392)
+
+# tinggi layar di atas bar
+func wTinggi() int
+    return peek64(_gget(5), 400) - 28
+
 func wKotak(x int, y int, w int, h int, warna int)
-    be s = _gget(7)
-    be fb = peek64(s, 0)
-    be ppl = peek64(s, 24)
-    be dua = warna * 4294967296 + warna
+    be st = _gget(5)
+    be sl = peek64(st, 392)
+    be st2 = peek64(st, 400)
+    if x < 0
+        be w += x
+        be x = 0
+    if y < 0
+        be h += y
+        be y = 0
+    if x + w > sl
+        be w = sl - x
+    if y + h > st2
+        be h = st2 - y
+    if w <= 0 or h <= 0
+        return
+    be buf = peek64(st, 208)
     for j in range(h)
-        be o = fb + ((y + j) * ppl + x) * 4
-        for i in range(idiv(w, 2))
-            poke64(o, i * 8, dua)
-        if w % 2 == 1
-            poke(o, (w - 1) * 4, "int", warna)
+        _fill32(buf + ((y + j) * sl + x) * 4, warna, w)
 
-func wHuruf(c int, x int, y int, depan int, latar int)
-    be s = _gget(7)
-    be fb = peek64(s, 0)
-    be ppl = peek64(s, 24)
-    be huruf = peek64(s, 32)
-    if c < 32 or c > 126
-        be c = 32
+# satu huruf; hanya titik hurufnya yang digambar, latar sudah diisi wKotak
+func wHuruf(c int, x int, y int, warna int)
+    be st = _gget(5)
+    be sl = peek64(st, 392)
+    if c <= 32 or c > 126 or x < 0 or y < 0 or x + 8 > sl or y + 19 > peek64(st, 400)
+        return
+    be huruf = peek64(_gget(7), 32)
+    be buf = peek64(st, 208)
     for j in range(19)
-        be bit = peek8(huruf, (c - 32) * 19 + j)
-        be o = fb + ((y + j) * ppl + x) * 4
-        for i in range(8)
-            be warna = latar
-            if bit & (128 >> i) != 0
-                be warna = depan
-            poke(o, i * 4, "int", warna)
+        be bit = peek8(huruf, (c - 32) * 19 + j) & 255
+        if bit != 0
+            be o = buf + ((y + j) * sl + x) * 4
+            for i in range(8)
+                if bit & (128 >> i) != 0
+                    poke(o, i * 4, "int", warna)
 
-func wTeks(teks string, x int, y int, depan int, latar int)
-    for i in range(len(teks))
-        wHuruf(ord(teks, i), x + i * 8, y, depan, latar)
+# paling banyak "maks" huruf
+func wTeks(teks string, x int, y int, warna int, maks int)
+    be n = len(teks)
+    if n > maks
+        be n = maks
+    for i in range(n)
+        wHuruf(ord(teks, i), x + i * 8, y, warna)
 
 # angka digambar langsung (tanpa membuat teks baru); hasilnya x sesudah angka
-func wAngka(n int, x int, y int, depan int, latar int) int
+func wAngka(n int, x int, y int, warna int) int
     if n >= 10
-        be x = wAngka(idiv(n, 10), x, y, depan, latar)
-    wHuruf(48 + n % 10, x, y, depan, latar)
+        be x = wAngka(idiv(n, 10), x, y, warna)
+    wHuruf(48 + n % 10, x, y, warna)
     return x + 8
 
-# ---- pane
-func wPaneBaru() int
-    be p = alloc(128)
-    poke64(p, 0, alloc(32000))
-    poke64(p, 24, alloc(160))
+func wDigit(n int) int
+    if n >= 10
+        return 1 + wDigit(idiv(n, 10))
+    return 1
+
+# ---- wallpaper dan gambar BMP
+func wAngka32(p int, o int) int
+    return peek(p, o, "int") & 4294967295
+
+# true kalau data itu BMP 24 atau 32 bit tanpa kompresi yang isinya lengkap
+func wBmpSah(data string) bool
+    if len(data) < 54
+        return false
+    be p = asInt(data) + 8
+    if peek8(p, 0) != 66 or peek8(p, 1) != 77
+        return false
+    be w = peek(p, 18, "int")
+    be h = peek(p, 22, "int")
+    if h < 0
+        be h = 0 - h
+    be bpp = peek(p, 28, "int16")
+    be komp = wAngka32(p, 30)
+    if w <= 0 or h <= 0 or w > 4096 or h > 4096 or (bpp != 24 and bpp != 32) or (komp != 0 and komp != 3)
+        return false
+    be baris = idiv(w * idiv(bpp, 8) + 3, 4) * 4
+    return wAngka32(p, 10) + baris * h <= len(data)
+
+# gambar BMP yang sah ke buffer dw x dh (diperbesar / diperkecil)
+func wBmpKe(data string, tujuan int, dw int, dh int)
+    be p = asInt(data) + 8
+    be w = peek(p, 18, "int")
+    be h = peek(p, 22, "int")
+    be terbalik = true                   # BMP biasa disimpan dari baris paling bawah
+    if h < 0
+        be h = 0 - h
+        be terbalik = false
+    be byte = idiv(peek(p, 28, "int16"), 8)
+    be baris = idiv(w * byte + 3, 4) * 4
+    be awal = p + wAngka32(p, 10)
+    for y in range(dh)
+        be sy = idiv(y * h, dh)
+        if terbalik
+            be sy = h - 1 - sy
+        be asal = awal + sy * baris
+        be o = tujuan + y * dw * 4
+        for x in range(dw)
+            poke(o, x * 4, "int", peek(asal, idiv(x * w, dw) * byte, "int") & 16777215)
+
+# latar bawaan kalau tidak ada WALL.BMP: gradasi biru gelap
+func wGradasi()
+    be st = _gget(5)
+    be w = peek64(st, 392)
+    be h = peek64(st, 400)
+    be buf = peek64(st, 216)
+    for y in range(h)
+        be warna = (18 + idiv(y * 20, h)) * 65536 + (24 + idiv(y * 40, h)) * 256 + 44 + idiv(y * 70, h)
+        _fill32(buf + y * w * 4, warna, w)
+
+func wWallpaper(path string) bool
+    be st = _gget(5)
+    if _gget(6) == 0 or not kAdaFile(path)
+        return false
+    be data = kBacaFile(path)
+    be sah = wBmpSah(data)
+    if sah
+        wBmpKe(data, peek64(st, 216), peek64(st, 392), peek64(st, 400))
+        poke64(st, 128, 1)
+    delete data
+    return sah
+
+# ---- jendela
+func wJendelaBaru(jenis int, judul string) int
+    be p = alloc(256)
+    poke64(p, 96, jenis)
+    poke64(p, 88, asInt(judul))
+    if jenis == 0
+        poke64(p, 0, alloc(32000))
+        poke64(p, 24, alloc(160))
     return p
 
 func wSel(p int, baris int, kolom int) int
     return peek64(p, 0) + (baris % 200) * 160 + kolom
 
-# baris pertama yang tampil
+# baris terminal pertama yang tampil
 func wAtas(p int) int
     be atas = peek64(p, 8) - peek64(p, 80) + 1
     if atas < 0
         return 0
     return atas
 
-func wSelDiLayar(p int, kolom int, baris int, c int)
-    wHuruf(c, peek64(p, 40) + 4 + kolom * 8, peek64(p, 48) + 2 + baris * 19, 13421772, 0)
-
-func wKursor(p int, warna int)
-    if peek64(p, 88) == 0
-        return
-    be baris = peek64(p, 8) - wAtas(p)
-    wKotak(peek64(p, 40) + 4 + peek64(p, 16) * 8, peek64(p, 48) + 2 + baris * 19, 8, 19, warna)
-
-func wGambarPane(p int, fokus bool)
-    be x = peek64(p, 40)
-    be y = peek64(p, 48)
-    be w = peek64(p, 56)
-    be h = peek64(p, 64)
-    # bingkai: biru untuk yang fokus, abu untuk lainnya
-    be tepi = 3355443
-    if fokus
-        be tepi = 5011609
-    wKotak(x, y, w, h, tepi)
-    wKotak(x + 2, y + 2, w - 4, h - 4, 0)
-    be atas = wAtas(p)
-    for r in range(peek64(p, 80))
-        if atas + r <= peek64(p, 8)
-            for k in range(peek64(p, 72))
-                be c = peek8(wSel(p, atas + r, k), 0)
-                if c > 32
-                    wSelDiLayar(p, k, r, c)
-    if fokus
-        wKursor(p, 13421772)
-
-func wBarisBaruPane(p int)
-    poke64(p, 8, peek64(p, 8) + 1)
-    poke64(p, 16, 0)
-    be a = wSel(p, peek64(p, 8), 0)
-    for i in range(20)
-        poke64(a, i * 8, 0)
-
-# tulis satu byte ke pane. Kalau isinya bergeser, gambar ulang ditunda (paling cepat tiap 100 ms)
-func wTulisKe(p int, c int)
-    be st = _gget(5)
-    if c == 8
-        if peek64(p, 16) > 0
-            poke64(p, 16, peek64(p, 16) - 1)
-            poke8(wSel(p, peek64(p, 8), peek64(p, 16)), 0, 0)
-            if peek64(p, 88) == 1
-                wSelDiLayar(p, peek64(p, 16), peek64(p, 8) - wAtas(p), 32)
-        return
-    if c != 10 and (c < 32 or c > 126)
-        return
-    if c != 10
-        poke8(wSel(p, peek64(p, 8), peek64(p, 16)), 0, c)
-        if peek64(p, 88) == 1 and peek64(st, 128) == 0
-            wSelDiLayar(p, peek64(p, 16), peek64(p, 8) - wAtas(p), c)
-        poke64(p, 16, peek64(p, 16) + 1)
-        if peek64(p, 16) < peek64(p, 72)
-            return
-    wBarisBaruPane(p)
-    if peek64(p, 8) >= peek64(p, 80)
-        poke64(st, 128, 1)
-
-# dipanggil print untuk tiap byte
-func wTulisByte(c int)
-    be st = _gget(5)
-    be p = peek64(st, 104)
-    if p == 0
-        return
-    wTulisKe(p, c)
-    if c == 10 and peek64(st, 128) == 1 and kWaktu() - peek64(st, 136) >= 100
-        wSegarkan()
-
-# ---- pohon dan tata letak
-func wDaunBaru(induk int) int
-    be n = alloc(48)
-    poke64(n, 24, induk)
-    poke64(n, 32, wPaneBaru())
-    return n
-
-func wDaun(n int, hasil list int)
-    if peek64(n, 0) == 0
-        add(hasil, n)
-        return
-    wDaun(peek64(n, 8), hasil)
-    wDaun(peek64(n, 16), hasil)
-
-func wAturPane(p int, x int, y int, w int, h int)
+func wAtur(p int, x int, y int, w int, h int)
     poke64(p, 40, x)
     poke64(p, 48, y)
     poke64(p, 56, w)
     poke64(p, 64, h)
-    be kolom = idiv(w - 8, 8)
+    be kolom = idiv(w - 12, 8)
     if kolom > 160
         be kolom = 160
-    be baris = idiv(h - 4, 19)
+    if kolom < 1
+        be kolom = 1
+    be baris = idiv(h - 28, 19)
     if baris > 199
         be baris = 199
+    if baris < 1
+        be baris = 1
     poke64(p, 72, kolom)
     poke64(p, 80, baris)
-    poke64(p, 88, 1)
-    if peek64(p, 16) >= kolom
-        wBarisBaruPane(p)
+
+# jaga kotak floating tetap utuh di dalam layar
+func wJepit(p int)
+    be w = peek64(p, 128)
+    be h = peek64(p, 136)
+    if w < 240
+        be w = 240
+    if w > wLebar()
+        be w = wLebar()
+    if h < 140
+        be h = 140
+    if h > wTinggi()
+        be h = wTinggi()
+    be x = peek64(p, 112)
+    be y = peek64(p, 120)
+    if x > wLebar() - w
+        be x = wLebar() - w
+    if y > wTinggi() - h
+        be y = wTinggi() - h
+    if x < 0
+        be x = 0
+    if y < 0
+        be y = 0
+    poke64(p, 112, x)
+    poke64(p, 120, y)
+    poke64(p, 128, w)
+    poke64(p, 136, h)
+
+func wKotakApung(p int, x int, y int, w int, h int)
+    poke64(p, 112, x)
+    poke64(p, 120, y)
+    poke64(p, 128, w)
+    poke64(p, 136, h)
+    wJepit(p)
+
+# ---- pohon tiling
+func wDaunBaru(induk int, p int) int
+    be n = alloc(48)
+    poke64(n, 24, induk)
+    poke64(n, 32, p)
+    return n
+
+func wDaun(n int, hasil list int)
+    if n == 0
+        return
+    if peek64(n, 0) == 0
+        add(hasil, peek64(n, 32))
+        return
+    wDaun(peek64(n, 8), hasil)
+    wDaun(peek64(n, 16), hasil)
+
+# node daun yang memegang jendela p
+func wCari(n int, p int) int
+    if n == 0
+        return 0
+    if peek64(n, 0) == 0
+        if peek64(n, 32) == p
+            return n
+        return 0
+    be a = wCari(peek64(n, 8), p)
+    if a != 0
+        return a
+    return wCari(peek64(n, 16), p)
 
 func wTata(n int, x int, y int, w int, h int)
     be jenis = peek64(n, 0)
     if jenis == 0
-        wAturPane(peek64(n, 32), x, y, w, h)
+        wAtur(peek64(n, 32), x, y, w, h)
     else if jenis == 1
         be kiri = idiv(w, 2)
         wTata(peek64(n, 8), x, y, kiri, h)
@@ -190,62 +278,215 @@ func wFokus() int
     be st = _gget(5)
     return peek64(st, 40 + peek64(st, 0) * 8)
 
-func wSetFokus(n int)
+func wApungan() list int
     be st = _gget(5)
-    poke64(st, 40 + peek64(st, 0) * 8, n)
+    return asListI(peek64(st, 176 + peek64(st, 0) * 8))
 
-# bar di bawah: nomor workspace, memori bebas, lama menyala
-func wBar()
+# hitung letak semua jendela di workspace aktif
+func wSusun()
     be st = _gget(5)
-    be s = _gget(7)
-    be lebar = peek64(s, 8)
-    be y = peek64(s, 16) - 21
-    wKotak(0, y, lebar, 21, 1118481)
-    for i in range(4)
-        be latar = 2236962
-        if i == peek64(st, 0)
-            be latar = 2643575
-        else if peek64(st, 8 + i * 8) != 0
-            be latar = 3355443
-        wKotak(i * 28 + 2, y + 1, 26, 19, latar)
-        wHuruf(49 + i, i * 28 + 11, y + 1, 16777215, latar)
-    be x = lebar - 200
-    wTeks("mem ", x, y + 1, 8947848, 1118481)
-    be x = wAngka(idiv(kSisa(), 1048576), x + 32, y + 1, 13421772, 1118481)
-    wTeks("M  up ", x, y + 1, 8947848, 1118481)
-    be x = wAngka(idiv(kWaktu(), 1000), x + 48, y + 1, 13421772, 1118481)
-    wTeks("s", x, y + 1, 8947848, 1118481)
-    poke64(st, 160, idiv(kWaktu(), 1000))
-
-# susun ulang dan gambar semua pane di workspace aktif
-func wSegarkan()
-    be st = _gget(5)
-    be s = _gget(7)
-    be lebar = peek64(s, 8)
-    be tinggi = peek64(s, 16) - 21
-    # pane di workspace lain tidak boleh menggambar ke layar
-    for i in range(4)
-        be akar = peek64(st, 8 + i * 8)
-        if akar != 0
-            be semua list int
-            wDaun(akar, semua)
-            for n in semua
-                poke64(peek64(n, 32), 88, 0)
-            delete semua
     be ws = peek64(st, 0)
-    be daun list int
-    if peek64(st, 72 + ws * 8) == 1
-        add(daun, wFokus())
-        wAturPane(peek64(wFokus(), 32), 0, 0, lebar, tinggi)
+    if peek64(st, 8 + ws * 8) != 0
+        wTata(peek64(st, 8 + ws * 8), 0, 0, wLebar(), wTinggi())
+    be f = wApungan()
+    for p in f
+        wAtur(p, peek64(p, 112), peek64(p, 120), peek64(p, 128), peek64(p, 136))
+    if peek64(st, 72 + ws * 8) == 1 and wFokus() != 0
+        wAtur(wFokus(), 0, 0, wLebar(), wTinggi())
+
+# semua jendela di workspace aktif, urut dari yang paling bawah
+func wSemua(hasil list int)
+    be st = _gget(5)
+    be ws = peek64(st, 0)
+    if peek64(st, 72 + ws * 8) == 1 and wFokus() != 0
+        add(hasil, wFokus())
+        return
+    wDaun(peek64(st, 8 + ws * 8), hasil)
+    be f = wApungan()
+    for p in f
+        add(hasil, p)
+
+func wBuangApung(p int)
+    be f = wApungan()
+    be ada = false
+    for i in range(len(f))
+        if ada
+            be f[i - 1] = f[i]
+        else if f[i] == p
+            be ada = true
+    if ada
+        takeLast(f)
+
+func wSetFokus(p int)
+    be st = _gget(5)
+    be ws = peek64(st, 0)
+    if wFokus() != p
+        poke64(st, 72 + ws * 8, 0)
+    poke64(st, 40 + ws * 8, p)
+    if p != 0 and peek64(p, 104) == 1
+        wBuangApung(p)                   # naik ke tumpukan paling atas
+        be f = wApungan()
+        add(f, p)
+    poke64(st, 128, 1)
+
+# masukkan jendela ke pohon tiling, di sebelah jendela fokus. false kalau tempatnya terlalu sempit
+func wSisip(p int) bool
+    be st = _gget(5)
+    be ws = peek64(st, 0)
+    be akar = peek64(st, 8 + ws * 8)
+    if akar == 0
+        poke64(st, 8 + ws * 8, wDaunBaru(0, p))
+        poke64(p, 104, 0)
+        return true
+    wTata(akar, 0, 0, wLebar(), wTinggi())
+    be n = wCari(akar, wFokus())
+    if n == 0
+        be daun list int
+        wDaun(akar, daun)
+        be n = wCari(akar, daun[len(daun) - 1])
+        delete daun
+    be q = peek64(n, 32)
+    be arah = peek64(st, 168)
+    if arah == 0
+        be arah = 2
+        if peek64(q, 56) > peek64(q, 64)
+            be arah = 1
+    if (arah == 1 and peek64(q, 56) < 360) or (arah == 2 and peek64(q, 64) < 190)
+        return false
+    be a = wDaunBaru(n, q)
+    be b = wDaunBaru(n, p)
+    poke64(n, 0, arah)
+    poke64(n, 8, a)
+    poke64(n, 16, b)
+    poke64(n, 32, 0)
+    poke64(p, 104, 0)
+    poke64(st, 168, 0)
+    return true
+
+# keluarkan jendela dari pohon atau daftar floating (jendelanya sendiri tidak dibuang)
+func wLepas(p int)
+    be st = _gget(5)
+    be ws = peek64(st, 0)
+    if peek64(p, 104) == 1
+        wBuangApung(p)
+        return
+    be n = wCari(peek64(st, 8 + ws * 8), p)
+    if n == 0
+        return
+    be induk = peek64(n, 24)
+    if induk == 0
+        poke64(st, 8 + ws * 8, 0)
+        free(n)
+        return
+    be lain = peek64(induk, 8)
+    if lain == n
+        be lain = peek64(induk, 16)
+    free(n)
+    # saudaranya mengambil tempat induk
+    poke64(induk, 0, peek64(lain, 0))
+    poke64(induk, 8, peek64(lain, 8))
+    poke64(induk, 16, peek64(lain, 16))
+    poke64(induk, 32, peek64(lain, 32))
+    if peek64(induk, 0) != 0
+        poke64(peek64(induk, 8), 24, induk)
+        poke64(peek64(induk, 16), 24, induk)
+    free(lain)
+
+func wTutup(p int)
+    be st = _gget(5)
+    be ws = peek64(st, 0)
+    wLepas(p)
+    if peek64(st, 104) == p
+        poke64(st, 104, 0)
+    if peek64(st, 120) == p
+        poke64(st, 120, 0)
+    if peek64(st, 368) == p
+        poke64(st, 368, 0)
+    if peek64(p, 96) == 0
+        free(peek64(p, 0))
+        free(peek64(p, 24))
+    if peek64(p, 96) == 3
+        free(peek64(p, 192))
+    free(p)
+    poke64(st, 40 + ws * 8, 0)
+    poke64(st, 72 + ws * 8, 0)
+    poke64(st, 304, 0)
+    be sisa list int
+    wSemua(sisa)
+    if len(sisa) > 0
+        wSetFokus(sisa[len(sisa) - 1])
+    delete sisa
+    poke64(st, 128, 1)
+
+# floating <-> tiling
+func wUbah(p int)
+    be st = _gget(5)
+    wSusun()
+    poke64(st, 72 + peek64(st, 0) * 8, 0)
+    if peek64(p, 104) == 0
+        be x = peek64(p, 40) + 30
+        be y = peek64(p, 48) + 30
+        be w = idiv(wLebar() * 5, 9)
+        be h = idiv(wTinggi() * 3, 5)
+        wLepas(p)
+        poke64(p, 104, 1)
+        wKotakApung(p, x, y, w, h)
+        be f = wApungan()
+        add(f, p)
     else
-        wTata(peek64(st, 8 + ws * 8), 0, 0, lebar, tinggi)
-        wDaun(peek64(st, 8 + ws * 8), daun)
-    for n in daun
-        wGambarPane(peek64(n, 32), n == wFokus())
-    delete daun
-    wBar()
-    poke64(st, 128, 0)
-    poke64(st, 136, kWaktu())
+        wBuangApung(p)
+        if not wSisip(p)
+            be f = wApungan()
+            add(f, p)
+    wSetFokus(p)
+    wSusun()
+
+# taruh jendela baru sebagai floating, bergeser sedikit tiap kali
+func wApungkan(p int, w int, h int)
+    be st = _gget(5)
+    be n = peek64(st, 376)
+    poke64(st, 376, n + 1)
+    poke64(p, 104, 1)
+    wKotakApung(p, 70 + n % 6 * 32, 50 + n % 6 * 28, w, h)
+    be f = wApungan()
+    add(f, p)
+    wSetFokus(p)
+    wSusun()
+
+# ---- terminal
+func wBarisBaruPane(p int)
+    poke64(p, 8, peek64(p, 8) + 1)
+    poke64(p, 16, 0)
+    be a = wSel(p, peek64(p, 8), 0)
+    for i in range(20)
+        poke64(a, i * 8, 0)
+
+func wTulisKe(p int, c int)
+    be st = _gget(5)
+    poke64(st, 128, 1)
+    if c == 8
+        if peek64(p, 16) > 0
+            poke64(p, 16, peek64(p, 16) - 1)
+            poke8(wSel(p, peek64(p, 8), peek64(p, 16)), 0, 0)
+        return
+    if c != 10 and (c < 32 or c > 126)
+        return
+    if c != 10
+        poke8(wSel(p, peek64(p, 8), peek64(p, 16)), 0, c)
+        poke64(p, 16, peek64(p, 16) + 1)
+        if peek64(p, 16) < peek64(p, 72)
+            return
+    wBarisBaruPane(p)
+
+# dipanggil print untuk tiap byte. Keluaran panjang digambar paling cepat tiap 100 ms
+func wTulisByte(c int)
+    be st = _gget(5)
+    be p = peek64(st, 104)
+    if p == 0
+        return
+    wTulisKe(p, c)
+    if c == 10 and kWaktu() - peek64(st, 136) >= 100
+        wGambar()
 
 func wPrompt(p int)
     be st = _gget(5)
@@ -255,81 +496,617 @@ func wPrompt(p int)
     for i in range(len(teks))
         wTulisKe(p, ord(teks, i))
 
-# ---- perintah window manager
-func wBuka()
-    be st = _gget(5)
-    be n = wFokus()
-    be p = peek64(n, 32)
-    be arah = peek64(st, 168)
-    if arah == 0
-        be arah = 2
-        if peek64(p, 56) > peek64(p, 64)
-            be arah = 1
-    # jangan membuat pane yang terlalu kecil
-    if (arah == 1 and peek64(p, 72) < 44) or (arah == 2 and peek64(p, 80) < 8)
-        return
-    be a = alloc(48)
-    poke64(a, 24, n)
-    poke64(a, 32, p)
-    be b = wDaunBaru(n)
-    poke64(n, 0, arah)
-    poke64(n, 8, a)
-    poke64(n, 16, b)
-    poke64(n, 32, 0)
-    wSetFokus(b)
-    poke64(st, 72 + peek64(st, 0) * 8, 0)
-    poke64(st, 168, 0)
-    wSegarkan()                          # hitung ukuran pane baru dulu, baru tulis prompt
-    wPrompt(peek64(b, 32))
-    wSegarkan()
+func wTerminal(apung bool)
+    be p = wJendelaBaru(0, "Terminal")
+    if apung
+        wApungkan(p, idiv(wLebar() * 5, 9), idiv(wTinggi() * 5, 9))
+    else
+        if not wSisip(p)
+            free(peek64(p, 0))
+            free(peek64(p, 24))
+            free(p)
+            return
+        wSetFokus(p)
+        wSusun()                         # ukuran terminal baru dulu, baru tulis prompt
+    wPrompt(p)
 
-# tutup pane fokus; saudaranya mengambil tempat induk. Pane terakhir tidak bisa ditutup
-func wTutup()
-    be st = _gget(5)
-    be n = wFokus()
-    be induk = peek64(n, 24)
-    if induk == 0
-        return
-    be lain = peek64(induk, 8)
-    if lain == n
-        be lain = peek64(induk, 16)
-    be p = peek64(n, 32)
-    if peek64(st, 104) == p
-        poke64(st, 104, 0)
-    if peek64(st, 120) == p
-        poke64(st, 120, 0)
-    free(peek64(p, 0))
-    free(peek64(p, 24))
-    free(p)
-    free(n)
-    poke64(induk, 0, peek64(lain, 0))
-    poke64(induk, 8, peek64(lain, 8))
-    poke64(induk, 16, peek64(lain, 16))
-    poke64(induk, 32, peek64(lain, 32))
-    if peek64(induk, 0) != 0
-        poke64(peek64(induk, 8), 24, induk)
-        poke64(peek64(induk, 16), 24, induk)
-    free(lain)
-    be daun list int
-    wDaun(induk, daun)
-    wSetFokus(daun[0])
-    delete daun
-    poke64(st, 72 + peek64(st, 0) * 8, 0)
-    wSegarkan()
+# ---- file manager
+func wNama(p int) list string
+    return asListS(peek64(p, 152))
 
-# arah: 0 kiri, 1 bawah, 2 atas, 3 kanan. Pilih pane terdekat di arah itu
+# isi ulang daftar file sesuai path jendela
+func wMuat(p int)
+    be st = _gget(5)
+    be path = asString(peek64(p, 144))
+    be nama = wNama(p)
+    be ukuran = asListI(peek64(p, 160))
+    loop len(nama) > 0
+        takeLast(nama)
+    loop len(ukuran) > 0
+        takeLast(ukuran)
+    if _gget(6) != 0
+        kDaftar(path, nama, ukuran)
+    poke64(p, 88, asInt("Files - /" + path))
+    poke64(p, 168, 0)
+    poke64(p, 176, 0)
+    poke64(st, 360, 0 - 1)
+    poke64(st, 128, 1)
+
+func wFiles()
+    be p = wJendelaBaru(1, "Files - /")
+    poke64(p, 144, asInt(""))
+    be nama list string
+    be ukuran list int
+    poke64(p, 152, asInt(nama))
+    poke64(p, 160, asInt(ukuran))
+    wMuat(p)
+    wApungkan(p, 470, 360)
+
+# naik satu folder
+func wNaik(p int)
+    be path = asString(peek64(p, 144))
+    be potong = 0
+    for i in range(len(path))
+        if ord(path, i) == 47
+            be potong = i
+    poke64(p, 144, asInt(substr(path, 0, potong)))
+    wMuat(p)
+
+# buka file BMP sebagai gambar, file lain sebagai teks
+func wLihat(path string)
+    be data = kBacaFile(path)
+    if endsWith(path, ".BMP") and wBmpSah(data)
+        be h0 = peek(asInt(data) + 8, 22, "int")
+        if h0 < 0
+            be h0 = 0 - h0
+        be w = peek(asInt(data) + 8, 18, "int")
+        be h = h0
+        # perkecil supaya muat di jendela
+        if w > 560
+            be h = idiv(h * 560, w)
+            be w = 560
+        if h > 400
+            be w = idiv(w * 400, h)
+            be h = 400
+        if w < 1
+            be w = 1
+        if h < 1
+            be h = 1
+        be p = wJendelaBaru(3, path)
+        poke64(p, 192, alloc(w * h * 4))
+        poke64(p, 200, w)
+        poke64(p, 208, h)
+        wBmpKe(data, peek64(p, 192), w, h)
+        delete data
+        wApungkan(p, w + 12, h + 32)
+        return
+    be p = wJendelaBaru(2, path)
+    be baris = split(data, "\n")
+    poke64(p, 184, asInt(baris))
+    delete data
+    wApungkan(p, idiv(wLebar() * 5, 9), idiv(wTinggi() * 5, 9))
+
+# buka entri ke-i di file manager
+func wBukaEntri(p int, i int)
+    be nama = wNama(p)
+    if i < 0 or i >= len(nama)
+        return
+    be path = asString(peek64(p, 144))
+    be satu = nama[i]
+    be folder = endsWith(satu, "/")
+    if folder
+        be satu = substr(satu, 0, len(satu) - 1)
+    if path != ""
+        be satu = path + "/" + satu
+    if folder
+        poke64(p, 144, asInt(satu))
+        wMuat(p)
+    else
+        wLihat(satu)
+
+func wBarisTampil(p int) int
+    be n = idiv(peek64(p, 64) - 66, 20)
+    if n < 1
+        return 1
+    return n
+
+func wLebarSisi(p int) int
+    if peek64(p, 56) >= 360
+        return 110
+    return 0
+
+func wPilih(p int, i int)
+    be n = len(wNama(p))
+    if i >= n
+        be i = n - 1
+    if i < 0
+        be i = 0
+    poke64(p, 168, i)
+    if i < peek64(p, 176)
+        poke64(p, 176, i)
+    if i >= peek64(p, 176) + wBarisTampil(p)
+        poke64(p, 176, i - wBarisTampil(p) + 1)
+    poke64(_gget(5), 128, 1)
+
+# klik di isi file manager; rx, ry dihitung dari pojok jendela
+func wKlikFiles(p int, rx int, ry int)
+    be st = _gget(5)
+    # toolbar: tombol Up
+    if ry < 44
+        if rx < 40
+            wNaik(p)
+        return
+    be sisi = wLebarSisi(p)
+    if rx < sisi
+        be i = idiv(ry - 48, 20)
+        be akar = asListS(peek64(st, 384))
+        if i == 0
+            poke64(p, 144, asInt(""))
+            wMuat(p)
+        else if i > 0 and i <= len(akar)
+            poke64(p, 144, asInt(akar[i - 1]))
+            wMuat(p)
+        return
+    if ry < 64
+        return
+    be i = peek64(p, 176) + idiv(ry - 64, 20)
+    if i >= len(wNama(p)) or idiv(ry - 64, 20) >= wBarisTampil(p)
+        return
+    be dua = peek64(st, 368) == p and peek64(st, 360) == i and kWaktu() - peek64(st, 352) < 600
+    wPilih(p, i)
+    poke64(st, 368, p)
+    poke64(st, 360, i)
+    poke64(st, 352, kWaktu())
+    if dua
+        poke64(st, 360, 0 - 1)
+        wBukaEntri(p, i)
+
+# ---- menggambar jendela
+func wIkon(x int, y int, folder bool)
+    if folder
+        wKotak(x, y + 1, 7, 3, 14263361)
+        wKotak(x, y + 3, 15, 10, 15251805)
+    else
+        wKotak(x + 2, y, 11, 14, 14211288)
+        wKotak(x + 9, y, 4, 4, 8947848)
+        wKotak(x + 4, y + 6, 7, 1, 6710886)
+        wKotak(x + 4, y + 9, 7, 1, 6710886)
+
+func wGambarTerminal(p int, fokus bool)
+    be x = peek64(p, 40) + 6
+    be y = peek64(p, 48) + 24
+    be atas = wAtas(p)
+    be kolom = peek64(p, 72)
+    for r in range(peek64(p, 80))
+        if atas + r <= peek64(p, 8)
+            be a = wSel(p, atas + r, 0)
+            for k in range(kolom)
+                be c = peek8(a, k) & 255
+                if c > 32
+                    wHuruf(c, x + k * 8, y + r * 19, 13421772)
+    if fokus and peek64(p, 16) < kolom
+        wKotak(x + peek64(p, 16) * 8, y + (peek64(p, 8) - atas) * 19, 8, 19, 13421772)
+
+func wGambarFiles(p int)
+    be st = _gget(5)
+    be x = peek64(p, 40) + 2
+    be y = peek64(p, 48) + 22
+    be w = peek64(p, 56) - 4
+    be h = peek64(p, 64) - 24
+    wKotak(x, y, w, 22, 2763306)
+    wKotak(x + 4, y + 2, 30, 18, 4473924)
+    wTeks("Up", x + 11, y + 2, 16777215, 2)
+    wTeks("/", x + 42, y + 2, 11184810, 1)
+    wTeks(asString(peek64(p, 144)), x + 50, y + 2, 14540253, idiv(w - 56, 8))
+    be sisi = wLebarSisi(p) - 2
+    if sisi > 0
+        wKotak(x, y + 22, sisi, h - 22, 1710618)
+        wIkon(x + 6, y + 29, true)
+        wTeks("Disk", x + 26, y + 26, 14540253, 10)
+        be akar = asListS(peek64(st, 384))
+        for i in range(len(akar))
+            if 46 + i * 20 + 20 <= h
+                wIkon(x + 14, y + 49 + i * 20, true)
+                wTeks(akar[i], x + 34, y + 46 + i * 20, 12303291, 9)
+    else
+        be sisi = 0
+    be lx = x + sisi
+    be lw = w - sisi
+    wTeks("Name", lx + 28, y + 23, 8947848, 4)
+    wTeks("Size", lx + lw - 44, y + 23, 8947848, 4)
+    wKotak(lx, y + 41, lw, 1, 3355443)
+    be nama = wNama(p)
+    be ukuran = asListI(peek64(p, 160))
+    if _gget(6) == 0
+        wTeks("no disk", lx + 28, y + 46, 8947848, 7)
+    else if len(nama) == 0
+        wTeks("empty folder", lx + 28, y + 46, 8947848, 12)
+    for r in range(wBarisTampil(p))
+        be i = peek64(p, 176) + r
+        be by = y + 42 + r * 20
+        if i < len(nama) and by + 20 <= y + h
+            if i == peek64(p, 168)
+                wKotak(lx, by, lw, 20, 2643575)
+            be satu = nama[i]
+            be folder = endsWith(satu, "/")
+            wIkon(lx + 6, by + 3, folder)
+            be panjang = len(satu)
+            if folder
+                be panjang -= 1
+            be maks = idiv(lw - 110, 8)
+            if panjang < maks
+                be maks = panjang
+            wTeks(satu, lx + 28, by, 15658734, maks)
+            if not folder
+                be n = ukuran[i]
+                wAngka(n, lx + lw - 12 - wDigit(n) * 8, by, 11184810)
+
+func wGambarTeks(p int)
+    be baris = asListS(peek64(p, 184))
+    be x = peek64(p, 40) + 6
+    be y = peek64(p, 48) + 24
+    for r in range(peek64(p, 80))
+        be i = peek64(p, 176) + r
+        if i < len(baris)
+            wTeks(baris[i], x, y + r * 19, 14540253, peek64(p, 72))
+
+func wGambarFoto(p int)
+    be st = _gget(5)
+    be sl = peek64(st, 392)
+    be cw = peek64(p, 56) - 4
+    be ch = peek64(p, 64) - 24
+    be w = peek64(p, 200)
+    be h = peek64(p, 208)
+    be lebar = w
+    be tinggi = h
+    if lebar > cw
+        be lebar = cw
+    if tinggi > ch
+        be tinggi = ch
+    be x = peek64(p, 40) + 2 + idiv(cw - lebar, 2)
+    be y = peek64(p, 48) + 22 + idiv(ch - tinggi, 2)
+    for j in range(tinggi)
+        _copy(peek64(st, 208) + ((y + j) * sl + x) * 4, peek64(p, 192) + j * w * 4, lebar * 4)
+
+func wGambarJendela(p int, fokus bool)
+    be x = peek64(p, 40)
+    be y = peek64(p, 48)
+    be w = peek64(p, 56)
+    be h = peek64(p, 64)
+    be tepi = 3355443
+    if fokus
+        be tepi = 5011609
+    be judul = 2236962
+    if fokus
+        be judul = 2643575
+    wKotak(x, y, w, h, tepi)
+    wKotak(x + 2, y + 2, w - 4, 20, judul)
+    wTeks(asString(peek64(p, 88)), x + 8, y + 3, 16777215, idiv(w - 54, 8))
+    wHuruf(94, x + w - 34, y + 3, 14540253)
+    wKotak(x + w - 20, y + 4, 16, 16, 10040115)
+    wHuruf(120, x + w - 16, y + 2, 16777215)
+    be jenis = peek64(p, 96)
+    be latar = 1118481
+    if jenis == 0
+        be latar = 0
+    wKotak(x + 2, y + 22, w - 4, h - 24, latar)
+    if jenis == 0
+        wGambarTerminal(p, fokus)
+    else if jenis == 1
+        wGambarFiles(p)
+    else if jenis == 2
+        wGambarTeks(p)
+    else
+        wGambarFoto(p)
+    if peek64(p, 104) == 1
+        # pegangan ukuran di sudut
+        wKotak(x + w - 10, y + h - 4, 8, 2, 8947848)
+        wKotak(x + w - 4, y + h - 10, 2, 8, 8947848)
+
+# ---- bar: workspace, tombol, judul fokus, memori, jam
+func wCmos(reg int) int
+    be v = 0
+    asm (
+        outByte(112, reg)
+        be v = inByte(113)
+    )
+    return v - 6 * (v >> 4)              # angka BCD
+
+func wDua(n int, x int, y int)
+    wHuruf(48 + idiv(n, 10), x, y, 16777215)
+    wHuruf(48 + n % 10, x + 8, y, 16777215)
+
+func wBar()
+    be st = _gget(5)
+    be lebar = wLebar()
+    be y = wTinggi()
+    wKotak(0, y, lebar, 28, 1118481)
+    for i in range(4)
+        be latar = 2236962
+        if i == peek64(st, 0)
+            be latar = 2643575
+        else if peek64(st, 8 + i * 8) != 0 or len(asListI(peek64(st, 176 + i * 8))) > 0
+            be latar = 4473924
+        wKotak(i * 28 + 2, y + 3, 26, 22, latar)
+        wHuruf(49 + i, i * 28 + 11, y + 5, 16777215)
+    wKotak(120, y + 3, 50, 22, 3355443)
+    wTeks("Term", 129, y + 5, 16777215, 4)
+    wKotak(174, y + 3, 58, 22, 3355443)
+    wTeks("Files", 183, y + 5, 16777215, 5)
+    if wFokus() != 0
+        wTeks(asString(peek64(wFokus(), 88)), 250, y + 5, 11184810, idiv(lebar - 450, 8))
+    wTeks("mem", lebar - 168, y + 5, 8947848, 3)
+    be x = wAngka(idiv(kSisa(), 1048576), lebar - 136, y + 5, 14540253)
+    wHuruf(77, x, y + 5, 14540253)
+    wDua(wCmos(4), lebar - 52, y + 5)
+    wHuruf(58, lebar - 36, y + 5, 16777215)
+    wDua(wCmos(2), lebar - 28, y + 5)
+    poke64(st, 160, idiv(kWaktu(), 1000))
+
+# ---- ke layar
+# kursor panah digambar langsung di layar, di atas hasil gambar
+func wKursor()
+    be st = _gget(5)
+    be s = _gget(7)
+    be fb = peek64(s, 0)
+    be ppl = peek64(s, 24)
+    be x = peek64(st, 224)
+    be y = peek64(st, 232)
+    for j in range(16)
+        be w = idiv(j * 2, 3) + 1
+        for i in range(w)
+            if x + i < peek64(st, 392) and y + j < peek64(st, 400)
+                be warna = 16777215
+                if i == 0 or i == w - 1 or j == 15
+                    be warna = 0
+                poke(fb, ((y + j) * ppl + x + i) * 4, "int", warna)
+    poke64(st, 336, x)
+    poke64(st, 344, y)
+
+# salin satu kotak dari buffer ke layar
+func wTampil(x int, y int, w int, h int)
+    be st = _gget(5)
+    be s = _gget(7)
+    be sl = peek64(st, 392)
+    if x + w > sl
+        be w = sl - x
+    if y + h > peek64(st, 400)
+        be h = peek64(st, 400) - y
+    for j in range(h)
+        _copy(peek64(s, 0) + ((y + j) * peek64(s, 24) + x) * 4, peek64(st, 208) + ((y + j) * sl + x) * 4, w * 4)
+
+func wGeserKursor()
+    be st = _gget(5)
+    wTampil(peek64(st, 336), peek64(st, 344), 12, 16)
+    wKursor()
+
+# gambar ulang seluruh desktop
+func wGambar()
+    be st = _gget(5)
+    be w = peek64(st, 392)
+    be h = peek64(st, 400)
+    _copy(peek64(st, 208), peek64(st, 216), w * h * 4)
+    wSusun()
+    be semua list int
+    wSemua(semua)
+    for p in semua
+        wGambarJendela(p, p == wFokus())
+    delete semua
+    wBar()
+    wTampil(0, 0, w, h)
+    wKursor()
+    poke64(st, 128, 0)
+    poke64(st, 136, kWaktu())
+
+# ---- mouse PS/2
+func wIn(port int) int
+    be v = 0
+    asm (
+        be v = inByte(port)
+    )
+    return v
+
+func wOut(port int, v int)
+    asm (
+        outByte(port, v)
+    )
+
+func wTungguTulis()
+    for i in range(100000)
+        if wIn(100) & 2 == 0
+            return
+
+func wTungguBaca()
+    for i in range(100000)
+        if wIn(100) & 1 != 0
+            return
+
+func wKeMouse(perintah int)
+    wTungguTulis()
+    wOut(100, 212)
+    wTungguTulis()
+    wOut(96, perintah)
+    wTungguBaca()
+    wIn(96)                              # jawaban "diterima"
+
+# interrupt IRQ12: satu byte tiap kali, 3 byte satu paket. Tidak boleh memakai alokasi
+func wIsrMouse()
+    be st = _gget(5)
+    be b = wIn(96) & 255
+    be i = peek64(st, 248)
+    # byte pertama selalu punya bit 8: dipakai untuk menyelaraskan lagi
+    if i > 0 or b & 8 != 0
+        poke64(st, 256 + i * 8, b)
+        be i += 1
+    if i == 3
+        be i = 0
+        be tanda = peek64(st, 256)
+        if tanda & 192 == 0
+            be x = peek64(st, 224) + peek64(st, 264) - ((tanda << 4) & 256)
+            be y = peek64(st, 232) - peek64(st, 272) + ((tanda << 3) & 256)
+            if x < 0
+                be x = 0
+            if y < 0
+                be y = 0
+            if x >= peek64(st, 392)
+                be x = peek64(st, 392) - 1
+            if y >= peek64(st, 400)
+                be y = peek64(st, 400) - 1
+            poke64(st, 224, x)
+            poke64(st, 232, y)
+            # perubahan tombol kiri dicatat bersama posisinya
+            if tanda & 1 != peek64(st, 240)
+                poke64(st, 240, tanda & 1)
+                be n = peek64(st, 280)
+                be e = peek64(st, 296) + n % 32 * 24
+                poke64(e, 0, x)
+                poke64(e, 8, y)
+                poke64(e, 16, tanda & 1)
+                poke64(st, 280, n + 1)
+    poke64(st, 248, i)
+    wOut(160, 32)
+    wOut(32, 32)
+
+func wPasangMouse()
+    kGerbang(peek64(_gget(7), 152), 44, _isr("wIsrMouse"))
+    asm (
+        cli
+    )
+    wTungguTulis()
+    wOut(100, 168)                       # nyalakan port mouse
+    wTungguTulis()
+    wOut(100, 32)
+    wTungguBaca()
+    be atur = wIn(96) | 2                # nyalakan interrupt mouse
+    if atur & 32 != 0
+        be atur -= 32                    # nyalakan clock mouse
+    wTungguTulis()
+    wOut(100, 96)
+    wTungguTulis()
+    wOut(96, atur)
+    wKeMouse(246)                        # pengaturan bawaan
+    wKeMouse(244)                        # mulai kirim data
+    wOut(33, 248)                        # buka timer, keyboard, dan jalur PIC kedua
+    wOut(161, 239)                       # buka IRQ12
+    asm (
+        sti
+    )
+
+# ---- kejadian mouse
+func wDalam(p int, x int, y int) bool
+    return x >= peek64(p, 40) and y >= peek64(p, 48) and x < peek64(p, 40) + peek64(p, 56) and y < peek64(p, 48) + peek64(p, 64)
+
+func wWorkspace(i int)
+    be st = _gget(5)
+    poke64(st, 0, i)
+    poke64(st, 304, 0)
+    poke64(st, 128, 1)
+
+func wTekan(x int, y int)
+    be st = _gget(5)
+    if y >= wTinggi()
+        for i in range(4)
+            if x >= i * 28 + 2 and x < i * 28 + 28
+                wWorkspace(i)
+        if x >= 120 and x < 170
+            wTerminal(true)
+        if x >= 174 and x < 232
+            wFiles()
+        return
+    wSusun()
+    be semua list int
+    wSemua(semua)
+    be p = 0
+    for q in semua
+        if wDalam(q, x, y)
+            be p = q                     # yang terakhir = yang paling atas
+    delete semua
+    if p == 0
+        return
+    be penuh = peek64(st, 72 + peek64(st, 0) * 8) == 1
+    wSetFokus(p)
+    be rx = x - peek64(p, 40)
+    be ry = y - peek64(p, 48)
+    be w = peek64(p, 56)
+    be alt = peek64(st, 144) == 1
+    if not alt and ry < 22 and rx >= w - 20
+        wTutup(p)
+        return
+    if not alt and ry < 22 and rx >= w - 40
+        wUbah(p)
+        return
+    poke64(st, 312, p)
+    poke64(st, 320, rx)
+    poke64(st, 328, ry)
+    if penuh
+        poke64(st, 312, 0)
+    if (alt or ry < 22) and not penuh
+        if peek64(p, 104) == 1
+            poke64(st, 304, 1)
+        else
+            poke64(st, 304, 3)
+        return
+    if peek64(p, 104) == 1 and rx >= w - 14 and ry >= peek64(p, 64) - 14 and not penuh
+        poke64(st, 304, 2)
+        return
+    if peek64(p, 96) == 1
+        wKlikFiles(p, rx, ry)
+
+func wMutlak(n int) int
+    if n < 0
+        return 0 - n
+    return n
+
+# jendela yang sedang ditahan mengikuti mouse
+func wGeser()
+    be st = _gget(5)
+    be mode = peek64(st, 304)
+    be p = peek64(st, 312)
+    if mode == 0 or p == 0
+        return
+    be mx = peek64(st, 224)
+    be my = peek64(st, 232)
+    be ox = peek64(st, 320)
+    be oy = peek64(st, 328)
+    if mode == 3
+        if wMutlak(mx - peek64(p, 40) - ox) + wMutlak(my - peek64(p, 48) - oy) < 7
+            return
+        wUbah(p)                         # jendela tiling dicabut jadi floating
+        if ox > peek64(p, 128) - 60
+            be ox = peek64(p, 128) - 60
+            poke64(st, 320, ox)
+        poke64(st, 304, 1)
+        be mode = 1
+    if mode == 1
+        poke64(p, 112, mx - ox)
+        poke64(p, 120, my - oy)
+    else
+        be w = mx - peek64(p, 112) + 3
+        be h = my - peek64(p, 120) + 3
+        # ukuran tidak boleh melewati tepi layar (supaya jendela tidak ikut bergeser)
+        if w > wLebar() - peek64(p, 112)
+            be w = wLebar() - peek64(p, 112)
+        if h > wTinggi() - peek64(p, 120)
+            be h = wTinggi() - peek64(p, 120)
+        poke64(p, 128, w)
+        poke64(p, 136, h)
+    wJepit(p)
+    poke64(st, 128, 1)
+
+# ---- keyboard
+# arah: 0 kiri, 1 bawah, 2 atas, 3 kanan. Pilih jendela terdekat di arah itu
 func wPindah(arah int)
-    be st = _gget(5)
-    be ws = peek64(st, 0)
-    be p = peek64(wFokus(), 32)
+    be p = wFokus()
+    if p == 0
+        return
+    wSusun()
     be cx = peek64(p, 40) * 2 + peek64(p, 56)
     be cy = peek64(p, 48) * 2 + peek64(p, 64)
-    be daun list int
-    wDaun(peek64(st, 8 + ws * 8), daun)
+    be semua list int
+    wSemua(semua)
     be pilih = 0
     be jarak = 1000000000
-    for n in daun
-        be q = peek64(n, 32)
+    for q in semua
         be dx = peek64(q, 40) * 2 + peek64(q, 56) - cx
         be dy = peek64(q, 48) * 2 + peek64(q, 64) - cy
         be maju = 0 - dx
@@ -343,63 +1120,164 @@ func wPindah(arah int)
         else if arah == 3
             be maju = dx
             be samping = dy
-        if samping < 0
-            be samping = 0 - samping
-        if maju > 0 and maju + samping * 2 < jarak
-            be jarak = maju + samping * 2
-            be pilih = n
-    delete daun
+        if maju > 0 and maju + wMutlak(samping) * 2 < jarak
+            be jarak = maju + wMutlak(samping) * 2
+            be pilih = q
+    delete semua
     if pilih != 0
         wSetFokus(pilih)
-        poke64(st, 72 + ws * 8, 0)
-        wSegarkan()
-
-func wWorkspace(i int)
-    be st = _gget(5)
-    poke64(st, 0, i)
-    if peek64(st, 8 + i * 8) == 0
-        be n = wDaunBaru(0)
-        poke64(st, 8 + i * 8, n)
-        poke64(st, 40 + i * 8, n)
-        wAturPane(peek64(n, 32), 0, 0, peek64(_gget(7), 8), peek64(_gget(7), 16) - 21)
-        wPrompt(peek64(n, 32))
-    wSegarkan()
 
 # tombol yang ditekan bersama Alt
 func wPerintah(sc int)
     be st = _gget(5)
+    be p = wFokus()
+    be shift = peek64(st, 152) == 1
+    poke64(st, 128, 1)
+    be arah = 0 - 1
+    if sc == 35 or sc == 75
+        be arah = 0
+    else if sc == 36 or sc == 80
+        be arah = 1
+    else if sc == 37 or sc == 72
+        be arah = 2
+    else if sc == 38 or sc == 77
+        be arah = 3
+    if arah >= 0
+        if shift
+            if p != 0 and peek64(p, 104) == 1
+                if arah == 0
+                    poke64(p, 112, peek64(p, 112) - 40)
+                else if arah == 1
+                    poke64(p, 120, peek64(p, 120) + 40)
+                else if arah == 2
+                    poke64(p, 120, peek64(p, 120) - 40)
+                else
+                    poke64(p, 112, peek64(p, 112) + 40)
+                wJepit(p)
+        else
+            wPindah(arah)
+        return
     if sc == 28
-        wBuka()
-    else if sc == 16 and peek64(st, 152) == 1
-        wTutup()
+        wTerminal(false)
+    else if sc == 18
+        wFiles()
+    else if sc == 57 and p != 0
+        wUbah(p)
+    else if sc == 16 and shift and p != 0
+        wTutup(p)
     else if sc == 47
         poke64(st, 168, 2)
     else if sc == 48
         poke64(st, 168, 1)
-    else if sc == 35 or sc == 75
-        wPindah(0)
-    else if sc == 36 or sc == 80
-        wPindah(1)
-    else if sc == 37 or sc == 72
-        wPindah(2)
-    else if sc == 38 or sc == 77
-        wPindah(3)
-    else if sc == 33
+    else if sc == 33 and p != 0
         be a = 72 + peek64(st, 0) * 8
         poke64(st, a, 1 - peek64(st, a))
-        wSegarkan()
     else if sc >= 2 and sc <= 5
         wWorkspace(sc - 2)
 
+# tombol untuk file manager dan penampil
+func wTombolLain(p int, sc int)
+    be jenis = peek64(p, 96)
+    if sc == 1
+        wTutup(p)
+        return
+    if jenis == 1
+        if sc == 72
+            wPilih(p, peek64(p, 168) - 1)
+        else if sc == 80
+            wPilih(p, peek64(p, 168) + 1)
+        else if sc == 28
+            wBukaEntri(p, peek64(p, 168))
+        else if sc == 14
+            wNaik(p)
+    else if jenis == 2
+        be geser = peek64(p, 176)
+        if sc == 72
+            be geser -= 1
+        else if sc == 80
+            be geser += 1
+        else if sc == 73
+            be geser -= peek64(p, 80)
+        else if sc == 81
+            be geser += peek64(p, 80)
+        be akhir = len(asListS(peek64(p, 184))) - 1
+        if geser > akhir
+            be geser = akhir
+        if geser < 0
+            be geser = 0
+        poke64(p, 176, geser)
+        poke64(_gget(5), 128, 1)
+
+# ketikan di terminal; true kalau satu baris selesai
+func wKetik(p int, sc int) bool
+    be st = _gget(5)
+    be ketik = peek64(p, 24)
+    be n = peek64(p, 32)
+    if sc == 28
+        wTulisKe(p, 10)
+        return true
+    if sc == 14
+        if n > 0
+            poke64(p, 32, n - 1)
+            wTulisKe(p, 8)
+        return false
+    be tabel = "..1234567890-=..qwertyuiop[]..asdfghjkl;'`.\\zxcvbnm,./.*. "
+    if peek64(st, 152) == 1
+        be tabel = "..!@#$%^&*()_+..QWERTYUIOP{}..ASDFGHJKL:\"~.|ZXCVBNM<>?.*. "
+    be c = ord(tabel, sc)
+    # ketikan dibatasi selebar terminal supaya tetap satu baris
+    if (c != 46 or sc == 52) and n < 159 and peek64(p, 16) < peek64(p, 72) - 1
+        poke8(ketik, n, c)
+        poke64(p, 32, n + 1)
+        wTulisKe(p, c)
+    return false
+
 func wMulai(prompt string)
-    be st = alloc(256)
+    be s = _gget(7)
+    be st = alloc(1024)
     _gset(5, st)
+    be w = peek64(s, 8)
+    be h = peek64(s, 16)
+    poke64(st, 392, w)
+    poke64(st, 400, h)
     poke64(st, 112, asInt(prompt))
+    poke64(st, 208, alloc(w * h * 4))
+    poke64(st, 216, alloc(w * h * 4))
+    poke64(st, 296, alloc(32 * 24))
+    poke64(st, 224, idiv(w, 2))
+    poke64(st, 232, idiv(h, 2))
+    for i in range(4)
+        be f list int
+        poke64(st, 176 + i * 8, asInt(f))
+
+    # folder di folder utama, untuk sidebar file manager
+    be akar list string
+    if _gget(6) != 0
+        be nama list string
+        be ukuran list int
+        kDaftar("", nama, ukuran)
+        for n in nama
+            if endsWith(n, "/")
+                add(akar, substr(n, 0, len(n) - 1))
+    poke64(st, 384, asInt(akar))
+
+    wGradasi()
+    wWallpaper("WALL.BMP")
+    wPasangMouse()
     # layar crash kernel perlu tahu bahwa layar sedang dipakai window manager
-    poke64(_gget(7), 144, 1)
+    poke64(s, 144, 1)
     _efiKait(callback("wTulisByte"))
-    wWorkspace(0)
-    poke64(st, 104, peek64(wFokus(), 32))
+
+    wFiles()
+    be p = wJendelaBaru(0, "Terminal")
+    poke64(p, 104, 1)
+    wKotakApung(p, w - 580, h - 28 - 380, 550, 340)
+    be f = wApungan()
+    add(f, p)
+    wSetFokus(p)
+    wSusun()
+    wPrompt(p)
+    poke64(st, 104, p)
 
 func wBersih()
     be st = _gget(5)
@@ -410,68 +1288,64 @@ func wBersih()
     poke64(p, 16, 0)
     for i in range(20)
         poke64(peek64(p, 0), i * 8, 0)
-    wSegarkan()
+    poke64(st, 128, 1)
 
-# tunggu satu scancode sambil terus memperbarui bar
-func wScancode() int
-    be st = _gget(5)
-    be s = _gget(7)
-    loop peek64(s, 120) == peek64(s, 112)
-        if idiv(kWaktu(), 1000) != peek64(st, 160)
-            wBar()
-        asm (
-            hlt
-        )
-    return kScancode()
-
+# urus mouse, keyboard, dan layar sampai satu baris diketik di sebuah terminal
 func wBaris() string
     be st = _gget(5)
+    be s = _gget(7)
     if peek64(st, 120) != 0
         wPrompt(peek64(st, 120))
         poke64(st, 120, 0)
-    wSegarkan()
+    poke64(st, 128, 1)
     loop true
-        be sc = wScancode()
-        if sc == 56
-            poke64(st, 144, 1)
-        else if sc == 184
-            poke64(st, 144, 0)
-        else if sc == 42 or sc == 54
-            poke64(st, 152, 1)
-        else if sc == 170 or sc == 182
-            poke64(st, 152, 0)
-        else if sc < 128 and peek64(st, 144) == 1
-            wPerintah(sc)
-        else if sc < 58
-            be p = peek64(wFokus(), 32)
-            be ketik = peek64(p, 24)
-            be n = peek64(p, 32)
-            wKursor(p, 0)
-            if sc == 28
-                wTulisKe(p, 10)
-                be hasil = alloc(n + 9)
-                poke64(hasil, 0, n)
-                for i in range(n)
-                    poke8(hasil, 8 + i, peek8(ketik, i))
-                poke64(p, 32, 0)
-                poke64(st, 104, p)
-                poke64(st, 120, p)
-                if peek64(st, 128) == 1
-                    wSegarkan()
-                return asString(hasil)
-            if sc == 14
-                if n > 0
-                    poke64(p, 32, n - 1)
-                    wTulisKe(p, 8)
+        if peek64(st, 288) != peek64(st, 280)
+            be e = peek64(st, 296) + peek64(st, 288) % 32 * 24
+            poke64(st, 288, peek64(st, 288) + 1)
+            if peek64(e, 16) == 1
+                wTekan(peek64(e, 0), peek64(e, 8))
             else
-                be tabel = "..1234567890-=..qwertyuiop[]..asdfghjkl;'`.\\zxcvbnm,./.*. "
-                if peek64(st, 152) == 1
-                    be tabel = "..!@#$%^&*()_+..QWERTYUIOP{}..ASDFGHJKL:\"~.|ZXCVBNM<>?.*. "
-                be c = ord(tabel, sc)
-                # ketikan dibatasi selebar pane supaya tetap satu baris
-                if (c != 46 or sc == 52) and n < 159 and peek64(p, 16) < peek64(p, 72) - 1
-                    poke8(ketik, n, c)
-                    poke64(p, 32, n + 1)
-                    wTulisKe(p, c)
-            wKursor(p, 13421772)
+                wGeser()
+                poke64(st, 304, 0)
+        else if peek64(s, 120) != peek64(s, 112)
+            be sc = kScancode()
+            be p = wFokus()
+            if sc == 56
+                poke64(st, 144, 1)
+            else if sc == 184
+                poke64(st, 144, 0)
+            else if sc == 42 or sc == 54
+                poke64(st, 152, 1)
+            else if sc == 170 or sc == 182
+                poke64(st, 152, 0)
+            else if sc < 128 and peek64(st, 144) == 1
+                wPerintah(sc)
+            else if p != 0 and sc < 128
+                if peek64(p, 96) != 0
+                    wTombolLain(p, sc)
+                else if sc < 58
+                    if wKetik(p, sc)
+                        be n = peek64(p, 32)
+                        be hasil = alloc(n + 9)
+                        poke64(hasil, 0, n)
+                        _copy(hasil + 8, peek64(p, 24), n)
+                        poke64(p, 32, 0)
+                        poke64(st, 104, p)
+                        poke64(st, 120, p)
+                        wGambar()
+                        return asString(hasil)
+        else
+            if peek64(st, 224) != peek64(st, 336) or peek64(st, 232) != peek64(st, 344)
+                wGeser()
+                if peek64(st, 128) == 0
+                    wGeserKursor()
+            if peek64(st, 128) == 1
+                wGambar()
+            else if idiv(kWaktu(), 1000) != peek64(st, 160)
+                wBar()
+                wTampil(0, wTinggi(), wLebar(), 28)
+                wKursor()
+            asm (
+                hlt
+            )
     return ""

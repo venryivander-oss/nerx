@@ -1216,16 +1216,32 @@ UEFI x86-64 program.
 - lib nrx_disk (with nrx_kernel, after kMulai()): reads a SATA (AHCI) disk.
   kDisk() finds it (false if it cannot), kLs(path) lists a folder,
   kAdaFile(path), kBacaFile(path) returns the content as text, kCat(path)
-  prints it. Read only; FAT16 starting at the first sector (no partition
+  prints it, kDaftar(path, names, sizes) fills two lists with a folder.
+  Read only; FAT16 starting at the first sector (no partition
   table), 8.3 names only. A real PC disk is usually partitioned, so this does
   not read it yet.
-- lib nrx_wm (with nrx_kernel, after kMulai()): a small tiling window manager.
-  wMulai(prompt) takes the screen, wBaris() returns one command line from the
-  focused pane, print goes to that pane, wBersih() clears it. With Alt held:
-  Enter new pane, V / B next pane below / beside, H J K L or arrows move focus,
-  Shift+Q close, F full screen, 1-4 workspaces. Text is not re-wrapped when a
-  pane shrinks. Example: tes\efi\wm.nrx.
-- Example: tes\efi\shell.nrx (only tested in VirtualBox, not on real hardware).- Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela
+- lib nrx_wm (with nrx_kernel and nrx_disk, after kMulai() and kDisk()): a small
+  desktop with i3-style tiling and floating windows, a bar, a wallpaper, a file
+  manager, text and image viewers, and a PS/2 mouse. wMulai(prompt) takes the
+  screen, wBaris() returns one command line from a terminal (other windows are
+  handled inside it), print goes to that terminal, wBersih() clears it,
+  wFiles() opens the file manager, wWallpaper(path) changes the wallpaper (24
+  or 32 bit BMP; WALL.BMP in the root folder is used automatically).
+  Mouse: drag a title to move, the bottom right corner to resize, ^ switches
+  floating / tiling, x closes. Bar: workspaces, Term and Files buttons, free
+  memory, clock. File manager: click selects, double click opens.
+  With Alt held: Enter tiled terminal, E file manager, Space floating / tiling,
+  V / B next pane below / beside, H J K L or arrows move focus (+Shift moves a
+  floating window), Shift+Q close, F full screen, 1-4 workspaces, left mouse
+  button drags a window. Text is not re-wrapped when a window shrinks.
+  Example: tes\efi\wm.nrx.
+- Another example: tes\efi\shell.nrx (all only tested in VirtualBox, not on
+  real hardware).
+- Try it in VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi workFolder -jendela
+  (click inside the VM window to use the mouse, right Ctrl releases it).
+- _copy(target, source, bytes) copies memory in one go; _fill32(target, value,
+  count) fills "count" 4 byte words. Both take int addresses.
+
 
 CPU instructions for kernels (in a normal Windows / Linux program they crash,
 because only a kernel may run them):

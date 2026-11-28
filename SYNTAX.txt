@@ -1202,17 +1202,32 @@ program UEFI x86-64.
   menghasilkan page fault. Tanpa kMulai() boot services UEFI masih aktif.
 - lib nrx_disk (bersama nrx_kernel, sesudah kMulai()): membaca disk SATA
   (AHCI). kDisk() mencari disk (false kalau tidak bisa), kLs(path) isi folder,
-  kAdaFile(path), kBacaFile(path) isi file sebagai teks, kCat(path) tampilkan.
+  kAdaFile(path), kBacaFile(path) isi file sebagai teks, kCat(path) tampilkan,
+  kDaftar(path, nama, ukuran) isi folder ke dua list.
   Hanya baca; FAT16 mulai dari sektor pertama (tanpa tabel partisi), nama 8.3.
   Disk PC asli biasanya berpartisi, jadi belum terbaca.
-- lib nrx_wm (bersama nrx_kernel, sesudah kMulai()): tiling window manager
-  kecil. wMulai(prompt) mengambil alih layar, wBaris() mengembalikan satu baris
-  perintah dari pane yang fokus, print masuk ke pane itu, wBersih()
-  mengosongkannya. Sambil menahan Alt: Enter pane baru, V / B pane berikutnya
-  di bawah / samping, H J K L atau panah pindah fokus, Shift+Q tutup, F layar
-  penuh, 1-4 workspace. Teks tidak disusun ulang saat pane mengecil. Contoh:
-  tes\efi\wm.nrx.
-- Contoh: tes\efi\shell.nrx (baru diuji di VirtualBox, belum di hardware asli).- Coba di VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi folderKerja -jendela
+- lib nrx_wm (bersama nrx_kernel dan nrx_disk, sesudah kMulai() dan kDisk()):
+  desktop kecil dengan jendela tiling ala i3 dan floating, bar, wallpaper, file
+  manager, penampil teks dan gambar, serta mouse PS/2. wMulai(prompt) mengambil
+  alih layar, wBaris() mengembalikan satu baris perintah dari terminal (jendela
+  lain diurus sendiri), print masuk ke terminal itu, wBersih() mengosongkannya,
+  wFiles() membuka file manager, wWallpaper(path) mengganti wallpaper (BMP 24
+  atau 32 bit; WALL.BMP di folder utama dipakai otomatis).
+  Mouse: geser judul untuk memindahkan, sudut kanan bawah untuk ukuran, tombol
+  ^ ganti floating / tiling, x tutup. Bar: workspace, tombol Term dan Files,
+  memori bebas, jam. File manager: klik memilih, klik dua kali membuka.
+  Sambil menahan Alt: Enter terminal tiling, E file manager, Space floating /
+  tiling, V / B pane berikutnya di bawah / samping, H J K L atau panah pindah
+  fokus (+Shift geser jendela floating), Shift+Q tutup, F layar penuh, 1-4
+  workspace, tombol kiri mouse geser jendela. Teks tidak disusun ulang saat
+  jendela mengecil. Contoh: tes\efi\wm.nrx.
+- Contoh lain: tes\efi\shell.nrx (semua baru diuji di VirtualBox, belum di
+  hardware asli).
+- Coba di VirtualBox: tes\efi\jalan_vbox.ps1 kernel.efi folderKerja -jendela
+  (klik di dalam jendela VM untuk memakai mouse, Ctrl kanan untuk melepasnya).
+- _copy(tujuan, asal, byte) menyalin memori sekaligus; _fill32(tujuan, nilai,
+  banyak) mengisi "banyak" kata 4 byte. Keduanya menerima alamat int.
+
 
 Instruksi CPU untuk kernel (di program Windows / Linux biasa langsung crash
 karena hanya boleh dijalankan kernel):

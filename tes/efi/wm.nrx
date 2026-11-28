@@ -1,4 +1,4 @@
-# desktop kecil tanpa OS: tiling window manager dengan shell di tiap pane
+# desktop kecil tanpa OS: jendela tiling dan floating, bar, wallpaper, file manager
 lib nrx_kernel
 lib nrx_disk
 lib nrx_wm
@@ -10,11 +10,13 @@ loop true
     be p = wBaris()
     options p
         option "help"
-            print "help halo uptime mem ls cat clear reboot shutdown"
-            print "Alt+Enter    pane baru"
+            print "help halo uptime mem ls cat files wall clear reboot shutdown"
+            print "Alt+Enter    terminal baru (tiling)"
+            print "Alt+E        file manager"
+            print "Alt+Space    floating / tiling"
             print "Alt+V / B    pane berikutnya di bawah / samping"
-            print "Alt+H J K L  pindah fokus"
-            print "Alt+Shift+Q  tutup pane"
+            print "Alt+H J K L  pindah fokus (+Shift: geser)"
+            print "Alt+Shift+Q  tutup jendela"
             print "Alt+F        layar penuh"
             print "Alt+1..4     workspace"
         option "halo"
@@ -23,6 +25,8 @@ loop true
             print "jalan " kWaktu() " ms"
         option "mem"
             print "memori " idiv(kMemori(), 1048576) " MB, belum dipakai " idiv(kSisa(), 1048576) " MB"
+        option "files"
+            wFiles()
         option "clear"
             wBersih()
         option "reboot"
@@ -34,5 +38,8 @@ loop true
                 kLs(trim(slice(p, 2)))
             else if startsWith(p, "cat ")
                 kCat(trim(slice(p, 4)))
+            else if startsWith(p, "wall ")
+                if not wWallpaper(trim(slice(p, 5)))
+                    print "wall: butuh file BMP 24 atau 32 bit"
             else if p != ""
                 print "tidak dikenal: " p
