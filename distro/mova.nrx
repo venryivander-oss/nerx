@@ -1,0 +1,276 @@
+# mova: init dan pengatur service Gemmova, ditulis pakai Nerx.
+#   nerx build distro/mova.nrx -o distro/out/mova
+# Sebagai PID 1: pasang /proc /sys /dev /run, jalankan boot, lalu jaga service.
+# Sebagai perintah biasa (root):
+#   mova status | start NAMA | stop NAMA | restart NAMA | poweroff | reboot
+# Folder pengaturan (MOVA_DIR, bawaan /etc/mova):
+#   boot            dijalankan sekali saat nyala, ditunggu sampai selesai
+#   services/NAMA   file yang bisa dijalankan; dinyalakan lagi kalau mati
+#   shutdown        dijalankan sekali sebelum mati
+# Status dan antrean perintah ada di MOVA_RUN (bawaan /run/mova).
+
+lib nrx_os
+lib nrx_crudfile
+
+type Layanan
+    nama string
+    pid int
+    mau bool
+    gagal int
+    mulai int
+    tunggu int
+
+be daftar list Layanan
+be dirAtur = "/etc/mova"
+be dirJalan = "/run/mova"
+be tmp = alloc(8)
+be st = alloc(8)
+be setSinyal = alloc(128)
+be kosong = alloc(128)
+be akhir = ""                          # "poweroff" atau "reboot" kalau sedang diminta
+be statusLama = ""
+
+func libc(nama string) int
+    return dllFn("libc.so.6", nama)
+
+# fungsi C yang mengembalikan int 32 bit: -1 harus tetap -1
+func s32(v int) int
+    poke64(tmp, 0, v)
+    return peek(tmp, 0, "int")
+
+func sekarang() int
+    return callp(libc("time"), 0)
+
+# ---- menjalankan program
+func luncurkan(path string) int
+    be pid = s32(callp(libc("fork")))
+    if pid == 0
+        callp(libc("setsid"))
+        callp(libc("sigprocmask"), 2, kosong, 0)
+        be argv = alloc(16)
+        poke64(argv, 0, cstr(path))
+        poke64(argv, 8, 0)
+        callp(libc("execv"), cstr(path), argv)
+        print "mova: cannot run " path
+        callp(libc("_exit"), 127)
+    return pid
+
+func jalankanSekali(path string)
+    if not fileExists(path)
+        return
+    be pid = luncurkan(path)
+    if pid > 0
+        callp(libc("waitpid"), pid, st, 0)
+
+# ---- service
+func cari(nama string) int
+    for i in range(len(daftar))
+        be s = daftar[i]
+        if s.nama == nama
+            return i
+    return 0 - 1
+
+func muat(nama string) int
+    be i = cari(nama)
+    if i >= 0
+        return i
+    if contains(nama, "/") or startsWith(nama, ".") or not fileExists(dirAtur + "/services/" + nama)
+        return 0 - 1
+    add(daftar, Layanan(nama, 0, false, 0, 0, 0))
+    return len(daftar) - 1
+
+func nyalakan(s Layanan)
+    be s.pid = luncurkan(dirAtur + "/services/" + s.nama)
+    be s.mulai = sekarang()
+    be s.tunggu = 0
+    print "mova: started " s.nama
+
+# service yang mati dalam 5 detik dihitung gagal; setelah 5 kali berhenti dicoba
+func selesai(pid int)
+    for s in daftar
+        if s.pid == pid
+            be s.pid = 0
+            if s.mau
+                if sekarang() - s.mulai < 5
+                    be s.gagal += 1
+                else
+                    be s.gagal = 0
+                if s.gagal >= 5
+                    be s.mau = false
+                    print "mova: " s.nama " keeps failing, giving up"
+                else
+                    be s.tunggu = sekarang() + s.gagal
+
+# proses yatim ikut dipungut di sini, itu tugas PID 1
+func pungut()
+    loop true
+        be pid = s32(callp(libc("waitpid"), 0 - 1, st, 1))
+        if pid <= 0
+            break
+        selesai(pid)
+
+func hentikan(s Layanan)
+    be s.mau = false
+    if s.pid > 0
+        callp(libc("kill"), 0 - s.pid, 15)
+        print "mova: stopping " s.nama
+
+func perintah(baris string)
+    be kata = split(baris)
+    if len(kata) == 0
+        return
+    be apa = kata[0]
+    if apa == "poweroff" or apa == "reboot"
+        be akhir = apa
+        return
+    if len(kata) < 2
+        return
+    be i = muat(kata[1])
+    if i < 0
+        print "mova: no such service: " kata[1]
+        return
+    be s = daftar[i]
+    if apa == "stop"
+        hentikan(s)
+    else if apa == "start" or apa == "restart"
+        if apa == "restart" and s.pid > 0
+            callp(libc("kill"), 0 - s.pid, 15)
+            be s.mulai = 0              # dimatikan atas permintaan, bukan gagal
+        be s.mau = true
+        be s.gagal = 0
+
+func tulisStatus()
+    be teks = ""
+    for s in daftar
+        be keadaan = "stopped"
+        if s.pid > 0
+            be keadaan = f"running (pid {s.pid})"
+        else if s.mau
+            be keadaan = "restarting"
+        else if s.gagal >= 5
+            be keadaan = "failed"
+        be teks += s.nama + "  " + keadaan + "\n"
+    if teks != statusLama
+        writeFile(dirJalan + "/status", teks)
+        be statusLama = teks
+
+# ---- menyalakan sistem
+func pasang(jenis string, tujuan string)
+    if fileExists("/proc/self/mounts") and contains(readFile("/proc/self/mounts"), " " + tujuan + " ")
+        return
+    mkdir(tujuan)
+    callp(libc("mount"), cstr(jenis), cstr(tujuan), cstr(jenis), 0, 0)
+
+func matikan()
+    print "mova: shutting down"
+    for s in daftar
+        be s.mau = false
+    jalankanSekali(dirAtur + "/shutdown")
+    callp(libc("kill"), 0 - 1, 15)
+    for i in range(50)
+        pungut()
+        if s32(callp(libc("waitpid"), 0 - 1, st, 1)) < 0
+            break                      # tidak ada anak lagi
+        callp(libc("usleep"), 100000)
+    callp(libc("kill"), 0 - 1, 9)
+    pungut()
+    callp(libc("sync"))
+    callp(libc("mount"), 0, cstr("/"), 0, 33, 0)      # remount, hanya baca
+    callp(libc("sync"))
+    if akhir == "reboot"
+        callp(libc("reboot"), 19088743)
+    else
+        callp(libc("reboot"), 1126301404)
+
+func jadiInit()
+    callp(libc("setenv"), cstr("PATH"), cstr("/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin"), 0)
+    # semua sinyal yang dipakai ditahan lalu diambil satu-satu di perulangan
+    callp(libc("sigemptyset"), kosong)
+    callp(libc("sigemptyset"), setSinyal)
+    for n in [2, 12, 15, 17]
+        callp(libc("sigaddset"), setSinyal, n)
+    callp(libc("sigprocmask"), 0, setSinyal, 0)
+    callp(libc("reboot"), 0)           # Ctrl+Alt+Del jadi SIGINT, bukan langsung reset
+
+    pasang("proc", "/proc")
+    pasang("sysfs", "/sys")
+    pasang("devtmpfs", "/dev")
+    pasang("devpts", "/dev/pts")
+    pasang("tmpfs", "/run")
+    mkdir(dirJalan)
+    callp(libc("unlink"), cstr(dirJalan + "/ctl"))
+    callp(libc("mkfifo"), cstr(dirJalan + "/ctl"), 384)
+    be fifo = s32(callp(libc("open"), cstr(dirJalan + "/ctl"), 2050))
+    if fifo < 0
+        print "mova: cannot open the control pipe, mova commands will not work"
+
+    print "mova: booting"
+    jalankanSekali(dirAtur + "/boot")
+    try
+        for nama in listFiles(dirAtur + "/services")
+            be i = muat(nama)
+            if i >= 0
+                be s = daftar[i]
+                be s.mau = true
+    catch galat
+        print "mova: no services: " galat
+
+    be buf = alloc(1024)
+    be jeda = alloc(16)
+    poke64(jeda, 0, 0)
+    poke64(jeda, 8, 200000000)
+    loop akhir == ""
+        # PID 1 tidak boleh keluar: kesalahan dicetak, perulangan jalan terus
+        try
+            for s in daftar
+                if s.mau and s.pid <= 0 and sekarang() >= s.tunggu
+                    nyalakan(s)
+            tulisStatus()
+            be sinyal = s32(callp(libc("sigtimedwait"), setSinyal, 0, jeda))
+            if sinyal == 2
+                be akhir = "reboot"
+            else if sinyal == 15 or sinyal == 12
+                be akhir = "poweroff"
+            pungut()
+            if fifo >= 0
+                be n = callp(libc("read"), fifo, buf, 1023)
+                if n > 0 and n < 1024
+                    poke8(buf, n, 0)
+                    for baris in split(fromC(buf), "\n")
+                        perintah(baris)
+        catch galat
+            print "mova: " galat
+            callp(libc("sleep"), 1)
+    matikan()
+
+# ---- perintah dari terminal
+func kirim(baris string)
+    be fd = s32(callp(libc("open"), cstr(dirJalan + "/ctl"), 2049))
+    if fd < 0
+        print "mova: cannot reach mova (is it PID 1, and are you root?)"
+        exit(1)
+    be teks = baris + "\n"
+    callp(libc("write"), fd, cstr(teks), len(teks))
+    callp(libc("close"), fd)
+
+if getenv("MOVA_DIR") != ""
+    be dirAtur = getenv("MOVA_DIR")
+if getenv("MOVA_RUN") != ""
+    be dirJalan = getenv("MOVA_RUN")
+
+if s32(callp(libc("getpid"))) == 1
+    jadiInit()
+else
+    be a = args()
+    if len(a) == 1 and a[0] == "status"
+        if fileExists(dirJalan + "/status")
+            print trim(readFile(dirJalan + "/status"))
+        else
+            print "mova: no status (is mova running?)"
+    else if len(a) == 1 and (a[0] == "poweroff" or a[0] == "reboot")
+        kirim(a[0])
+    else if len(a) == 2 and (a[0] == "start" or a[0] == "stop" or a[0] == "restart")
+        kirim(a[0] + " " + a[1])
+    else
+        print "usage: mova status | start NAME | stop NAME | restart NAME | poweroff | reboot"
+        exit(2)

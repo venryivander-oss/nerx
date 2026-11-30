@@ -1,0 +1,158 @@
+# take: perintah paket Gemmova.
+#   nerx build distro/take.nrx -o distro/out/take
+# take apply [file]   samakan paket dengan isi system.nrx (bawaan /etc/gemmova/system.nrx)
+# take ...            selain itu diteruskan apa adanya ke pacman
+#
+# system.nrx adalah program Nerx biasa yang punya list bernama packages:
+#     be packages list string
+#     add(packages, "firefox")
+#     add(packages, "git")
+# Yang dihapus hanya paket yang dulu dipasang oleh take apply lalu dikeluarkan dari list.
+# Catatan: file itu DIJALANKAN, jadi jangan pakai file dari orang yang tidak dipercaya.
+
+lib nrx_os
+lib nrx_crudfile
+
+func libc(nama string) int
+    return dllFn("libc.so.6", nama)
+
+func gagal(pesan string)
+    print "take: " pesan
+    exit(1)
+
+func keVariabel(nama string, bawaan string) string
+    if getenv(nama) != ""
+        return getenv(nama)
+    return bawaan
+
+func teruskan(a list string)
+    be argv = alloc((len(a) + 2) * 8)
+    poke64(argv, 0, cstr("pacman"))
+    for i in range(len(a))
+        poke64(argv, (i + 1) * 8, cstr(a[i]))
+    poke64(argv, (len(a) + 1) * 8, 0)
+    callp(libc("execvp"), cstr("pacman"), argv)
+    gagal("cannot run pacman")
+
+# nama paket Arch: huruf kecil, angka, dan @ . _ + -  (tidak diawali - atau .)
+func namaSah(nama string) bool
+    if nama == "" or startsWith(nama, "-") or startsWith(nama, ".")
+        return false
+    for h in split(nama, "")
+        if not contains("abcdefghijklmnopqrstuvwxyz0123456789@._+-", h)
+            return false
+    return true
+
+func baris(teks string) list string
+    be hasil list string
+    for b in split(teks, "\n")
+        if trim(b) != ""
+            add(hasil, trim(b))
+    return hasil
+
+# jalankan system.nrx dengan Nerx (salah ketik ketahuan di sini), lalu ambil isi packages
+func bacaDaftar(file string) list string
+    if not fileExists(file)
+        gagal("no such file: " + file)
+    be pola = cstr("/tmp/take-XXXXXX")
+    if callp(libc("mkdtemp"), pola) == 0
+        gagal("cannot make a temporary folder")
+    be folder = fromC(pola)
+    be salinan = folder + "/system.nrx"
+    writeFile(salinan, readFile(file) + "\nfor takeNama_ in packages\n    print \"take-package:\" takeNama_\n")
+    be nerx = keVariabel("TAKE_NERX", "nerx")
+    be keluar = shText("'" + nerx + "' run '" + salinan + "' 2>&1; echo take-exit:$?")
+    deleteFile(salinan)
+    rmdir(folder)
+    be hasil list string
+    be beres = false
+    be pesan = ""
+    for b in baris(keluar)
+        if startsWith(b, "take-package:")
+            be nama = trim(split(b, "take-package:")[1])
+            if not namaSah(nama)
+                gagal("not a package name: " + nama)
+            if not contains(hasil, nama)
+                add(hasil, nama)
+        else if b == "take-exit:0"
+            be beres = true
+        else if not startsWith(b, "take-exit:")
+            be pesan += b + "\n"
+    if not beres
+        print replace(trim(pesan), salinan, file)
+        gagal(file + " has an error, nothing was changed")
+    return hasil
+
+func apply(file string)
+    be mau = bacaDaftar(file)
+    be berkas = keVariabel("TAKE_STATE", "/var/lib/take") + "/applied"
+    be dulu list string
+    if fileExists(berkas)
+        be dulu = baris(readFile(berkas))
+    if shCode("pacman -Qq >/dev/null") != 0
+        gagal("pacman -Qq failed, nothing was changed")
+    be ada = baris(shText("pacman -Qq"))
+
+    be tambah list string
+    for p in mau
+        if not contains(ada, p)
+            add(tambah, p)
+    be hapus list string
+    for p in dulu
+        if not contains(mau, p) and contains(ada, p) and namaSah(p)
+            add(hapus, p)
+
+    if len(tambah) == 0 and len(hapus) == 0
+        print "take: already up to date"
+    else
+        for p in tambah
+            print "  + " p
+        for p in hapus
+            print "  - " p
+        be jawab = askLine("apply these changes? [y/N] ")
+        if trim(jawab) != "y" and trim(jawab) != "Y"
+            gagal("cancelled, nothing was changed")
+
+    # yang dicatat hanya paket yang dipasang oleh take sendiri
+    be milik list string
+    for p in dulu
+        if contains(mau, p)
+            add(milik, p)
+
+    if len(tambah) > 0
+        be daftar = ""
+        for p in tambah
+            be daftar += " " + p
+        if shCode("pacman -S --needed --noconfirm --" + daftar) != 0
+            gagal("pacman could not install, nothing was removed")
+        for p in tambah
+            if not contains(milik, p)
+                add(milik, p)
+    be sisaHapus = ""
+    for p in hapus
+        be sisaHapus += " " + p
+    be bisaHapus = true
+    if sisaHapus != "" and shCode("pacman -R --noconfirm --" + sisaHapus) != 0
+        be bisaHapus = false
+    if not bisaHapus
+        for p in hapus
+            add(milik, p)              # masih terpasang, coba lagi lain kali
+
+    sh "mkdir -p '" keVariabel("TAKE_STATE", "/var/lib/take") "'"
+    be teks = ""
+    for p in milik
+        be teks += p + "\n"
+    writeFile(berkas, teks)
+    if not bisaHapus
+        gagal("pacman could not remove some packages")
+
+be a = args()
+if len(a) >= 1 and a[0] == "apply"
+    if len(a) > 2
+        gagal("usage: take apply [file]")
+    be file = "/etc/gemmova/system.nrx"
+    if len(a) == 2
+        be file = a[1]
+    apply(file)
+else
+    teruskan(a)

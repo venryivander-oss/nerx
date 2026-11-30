@@ -1,11 +1,12 @@
 #!/bin/sh
-# pasang desktop nwm di Arch Linux. Jalankan sebagai root dari folder ini:  sudo ./pasang.sh
+# Gemmova: pasang desktop nwm dan perintah "take" di atas Arch Linux.
+# Jalankan sebagai root dari folder ini:  sudo ./pasang.sh
 # Perlu binari nwm di out/nwm, atau perintah "nerx" terpasang untuk membangunnya.
 set -e
 cd "$(dirname "$0")"
 
-# nama lain untuk pacman (kosong = belum ada)
-ALIAS_PAKET=""
+# awalan folder tujuan; kosong = sistem yang sedang jalan (dipakai untuk uji coba)
+AKAR="${AKAR:-}"
 
 [ "$(id -u)" = 0 ] || { echo "run this as root: sudo ./pasang.sh"; exit 1; }
 command -v pacman >/dev/null || { echo "this script is for Arch Linux (pacman not found)"; exit 1; }
@@ -18,14 +19,20 @@ fi
 
 pacman -S --needed xorg-server xorg-xinit xorg-fonts-misc xterm pcmanfm
 
-install -Dm755 out/nwm /usr/local/bin/nwm
+install -Dm755 out/nwm "$AKAR/usr/local/bin/nwm"
 # supaya muncul di layar login (display manager)
-mkdir -p /usr/share/xsessions
-printf '[Desktop Entry]\nName=nwm\nExec=nwm\nType=Application\n' > /usr/share/xsessions/nwm.desktop
+mkdir -p "$AKAR/usr/share/xsessions"
+printf '[Desktop Entry]\nName=Gemmova\nExec=nwm\nType=Application\n' > "$AKAR/usr/share/xsessions/gemmova.desktop"
 
-if [ -n "$ALIAS_PAKET" ]; then
-    printf '#!/bin/sh\nexec pacman "$@"\n' > "/usr/local/bin/$ALIAS_PAKET"
-    chmod 755 "/usr/local/bin/$ALIAS_PAKET"
-fi
+# "take" = pacman dengan nama lain:  sudo take -S firefox
+printf '#!/bin/sh\nexec pacman "$@"\n' > "$AKAR/usr/local/bin/take"
+chmod 755 "$AKAR/usr/local/bin/take"
 
-echo "done. Without a display manager: put 'exec nwm' in ~/.xinitrc, then run startx"
+# nama sistem. /etc/os-release di Arch hanya tautan ke /usr/lib/os-release, jadi tautannya diganti file
+# (kembalikan ke Arch:  ln -sf ../usr/lib/os-release /etc/os-release)
+mkdir -p "$AKAR/etc"
+rm -f "$AKAR/etc/os-release"
+printf 'NAME="Gemmova"\nPRETTY_NAME="Gemmova"\nID=gemmova\nID_LIKE=arch\nBUILD_ID=rolling\n' > "$AKAR/etc/os-release"
+
+echo "Gemmova is installed. Packages: sudo take -S <name>"
+echo "Without a display manager: put 'exec nwm' in ~/.xinitrc, then run startx"
