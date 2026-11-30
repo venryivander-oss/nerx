@@ -1,0 +1,671 @@
+# nwm: window manager X11 buatan Nerx. Jendela tiling (satu utama + tumpukan) dan floating,
+# 4 workspace, bar, wallpaper. Aplikasi biasa (terminal, Firefox, ...) jalan di dalamnya.
+#   nerx build distro/nwm.nrx -o nwm
+# Tombol (tahan Super; NWM_MOD=alt untuk memakai Alt):
+#   Enter terminal     E file manager     Shift+Q tutup jendela     Shift+E keluar
+#   H J K L pindah fokus                  Shift+Enter jadikan jendela utama
+#   Space floating / tiling               F layar penuh
+#   1..4 workspace                        Shift+1..4 kirim jendela ke workspace
+#   tombol kiri mouse geser jendela, tombol kanan ubah ukuran
+# Pengaturan lewat environment: TERMINAL, NWM_FILES, NWM_WALLPAPER (BMP 24/32 bit), NWM_MOD
+
+# blok ffi ini membuat programnya dilink dinamis, supaya dllFn bisa membuka libX11
+ffi "libc.so.6" (
+    func getpid() int
+)
+
+type Win
+    id int
+    ws int
+    floating bool
+    x int
+    y int
+    w int
+    h int
+
+be dpy = 0
+be root = 0
+be bar = 0
+be gc = 0
+be lebar = 0
+be tinggi = 0
+be tinggiBar = 22
+be tepi = 2
+be ws = 0
+be modUtama = 64                       # Mod4 = Super
+be penuh = 0                           # id jendela yang layar penuh
+be jalan = true
+be adaWmLain = false
+be wins = [Win(0, 0, false, 0, 0, 0, 0)]
+takeLast(wins)                        # mulai dari list kosong
+be fokus list int = [0, 0, 0, 0]
+# geser dengan mouse
+be geserId = 0
+be geserTombol = 0
+be awalX = 0
+be awalY = 0
+be awalKx = 0
+be awalKy = 0
+be awalKw = 0
+be awalKh = 0
+be ev = alloc(192)
+be kerja = alloc(256)                  # buffer serbaguna untuk panggilan X
+
+func x11(nama string) int
+    return dllFn("libX11.so.6", nama)
+
+func libc(nama string) int
+    return dllFn("libc.so.6", nama)
+
+func env(nama string, bawaan string) string
+    be p = callp(libc("getenv"), cstr(nama))
+    if p == 0
+        return bawaan
+    return fromC(p)
+
+# kesalahan X (misalnya jendela keburu ditutup) tidak boleh mematikan window manager
+func galatX(d int, e int) int
+    be adaWmLain = true
+    return 0
+
+func jalankan(perintah string)
+    callp(libc("system"), cstr(perintah + " >/dev/null 2>&1 &"))
+
+func atom(nama string) int
+    return callp(x11("XInternAtom"), dpy, cstr(nama), 0)
+
+func warna(id int, c int)
+    callp(x11("XSetWindowBorder"), dpy, id, c)
+
+# ---- daftar jendela
+func cari(id int) int
+    for i in range(len(wins))
+        be w = wins[i]
+        if w.id == id
+            return i
+    return 0 - 1
+
+func letak(id int, px int, py int, pw int, ph int)
+    if pw < 20
+        be pw = 20
+    if ph < 20
+        be ph = 20
+    callp(x11("XMoveResizeWindow"), dpy, id, px, py, pw, ph)
+
+# ---- bar
+func isi(px int, py int, pw int, ph int, c int)
+    callp(x11("XSetForeground"), dpy, gc, c)
+    callp(x11("XFillRectangle"), dpy, bar, gc, px, py, pw, ph)
+
+func tulis(px int, alamat int, n int, c int)
+    callp(x11("XSetForeground"), dpy, gc, c)
+    callp(x11("XDrawString"), dpy, bar, gc, px, 15, alamat, n)
+
+func gambarBar()
+    isi(0, 0, lebar, tinggiBar, 1118481)
+    for i in range(4)
+        be ada = false
+        for w in wins
+            if w.ws == i
+                be ada = true
+        be latar = 2236962
+        if i == ws
+            be latar = 2643575
+        else if ada
+            be latar = 4473924
+        isi(i * 26 + 2, 2, 24, 18, latar)
+        poke8(kerja, 0, 49 + i)
+        tulis(i * 26 + 11, kerja, 1, 16777215)
+    # judul jendela fokus
+    if fokus[ws] != 0
+        be pp = kerja + 16
+        poke64(pp, 0, 0)
+        callp(x11("XFetchName"), dpy, fokus[ws], pp)
+        be judul = peek64(pp, 0)
+        if judul != 0
+            be n = callp(libc("strlen"), judul)
+            if n > 100
+                be n = 100
+            tulis(116, judul, n, 11184810)
+            callp(x11("XFree"), judul)
+    # jam
+    be t = kerja + 32
+    callp(libc("time"), t)
+    be tm = callp(libc("localtime"), t)
+    be jam = peek(tm, 8, "int")
+    be menit = peek(tm, 4, "int")
+    poke8(kerja, 0, 48 + idiv(jam, 10))
+    poke8(kerja, 1, 48 + jam % 10)
+    poke8(kerja, 2, 58)
+    poke8(kerja, 3, 48 + idiv(menit, 10))
+    poke8(kerja, 4, 48 + menit % 10)
+    tulis(lebar - 40, kerja, 5, 16777215)
+
+# ---- tata letak
+# susun semua jendela: workspace lain digeser ke luar layar, yang tiling dibagi utama + tumpukan
+func susun()
+    be tiling = 0
+    for w in wins
+        if w.ws == ws and not w.floating
+            be tiling += 1
+    be isiTinggi = tinggi - tinggiBar
+    be k = 0
+    for w in wins
+        if w.ws != ws
+            callp(x11("XMoveWindow"), dpy, w.id, 0 - 2 * lebar, w.y)
+        else if w.id == penuh
+            callp(x11("XSetWindowBorderWidth"), dpy, w.id, 0)
+            letak(w.id, 0, 0, lebar, tinggi)
+            callp(x11("XRaiseWindow"), dpy, w.id)
+            if not w.floating
+                be k += 1
+        else
+            callp(x11("XSetWindowBorderWidth"), dpy, w.id, tepi)
+            if w.floating
+                letak(w.id, w.x, w.y, w.w, w.h)
+            else
+                if tiling == 1
+                    letak(w.id, 0, 0, lebar - 2 * tepi, isiTinggi - 2 * tepi)
+                else if k == 0
+                    letak(w.id, 0, 0, idiv(lebar, 2) - 2 * tepi, isiTinggi - 2 * tepi)
+                else
+                    be n = tiling - 1
+                    be atas = idiv((k - 1) * isiTinggi, n)
+                    be bawah = idiv(k * isiTinggi, n)
+                    letak(w.id, idiv(lebar, 2), atas, lebar - idiv(lebar, 2) - 2 * tepi, bawah - atas - 2 * tepi)
+                be k += 1
+    # floating selalu di atas yang tiling
+    for w in wins
+        if w.ws == ws and w.floating
+            callp(x11("XRaiseWindow"), dpy, w.id)
+    if penuh != 0
+        be i = cari(penuh)
+        if i >= 0
+            be w = wins[i]
+            if w.ws == ws
+                callp(x11("XRaiseWindow"), dpy, w.id)
+    gambarBar()
+
+func setFokus(id int)
+    be lama = fokus[ws]
+    if lama != 0 and lama != id
+        warna(lama, 3355443)
+    be fokus[ws] = id
+    if id == 0
+        callp(x11("XSetInputFocus"), dpy, root, 1, 0)
+    else
+        warna(id, 5011609)
+        callp(x11("XSetInputFocus"), dpy, id, 1, 0)
+        be i = cari(id)
+        if i >= 0
+            be w = wins[i]
+            if w.floating
+                callp(x11("XRaiseWindow"), dpy, id)
+    gambarBar()
+
+# jendela terakhir di workspace aktif (0 kalau kosong)
+func adaDiSini() int
+    be hasil = 0
+    for w in wins
+        if w.ws == ws
+            be hasil = w.id
+    return hasil
+
+# ---- mengambil alih dan melepas jendela
+func kelola(id int)
+    if id == bar or cari(id) >= 0
+        return
+    be at = alloc(136)
+    be ok = callp(x11("XGetWindowAttributes"), dpy, id, at)
+    be milikSendiri = peek(at, 120, "int")
+    be gx = peek(at, 0, "int")
+    be gy = peek(at, 4, "int")
+    be gw = peek(at, 8, "int")
+    be gh = peek(at, 12, "int")
+    free(at)
+    if ok == 0 or milikSendiri != 0
+        return
+    # kotak dialog (jendela milik jendela lain) dibuat floating
+    be induk = kerja + 48
+    poke64(induk, 0, 0)
+    be dialog = callp(x11("XGetTransientForHint"), dpy, id, induk) != 0
+    if gw < 100
+        be gw = idiv(lebar, 2)
+    if gh < 80
+        be gh = idiv(tinggi, 2)
+    if gx <= 0
+        be gx = idiv(lebar - gw, 2)
+    if gy <= 0
+        be gy = idiv(tinggi - tinggiBar - gh, 2)
+    be w = Win(id, ws, dialog, gx, gy, gw, gh)
+    add(wins, w)
+    callp(x11("XSelectInput"), dpy, id, 4194320)    # masuk-mouse dan perubahan properti
+    callp(x11("XSetWindowBorderWidth"), dpy, id, tepi)
+    warna(id, 3355443)
+    be penuh = 0
+    susun()
+    callp(x11("XMapWindow"), dpy, id)
+    setFokus(id)
+
+func lepas(id int)
+    be i = cari(id)
+    if i < 0
+        return
+    remove(wins, i)
+    if penuh == id
+        be penuh = 0
+    if geserId == id
+        be geserId = 0
+        callp(x11("XUngrabPointer"), dpy, 0)
+    for k in range(4)
+        if fokus[k] == id
+            be fokus[k] = 0
+    susun()
+    if fokus[ws] == 0
+        setFokus(adaDiSini())
+
+# minta jendela menutup dengan sopan; kalau tidak mengerti, putuskan
+func tutup(id int)
+    be daftar = kerja + 64
+    be banyak = kerja + 72
+    be hapus = atom("WM_DELETE_WINDOW")
+    be sopan = false
+    poke64(banyak, 0, 0)
+    if callp(x11("XGetWMProtocols"), dpy, id, daftar, banyak) != 0
+        for i in range(peek(banyak, 0, "int"))
+            if peek64(peek64(daftar, 0), i * 8) == hapus
+                be sopan = true
+        callp(x11("XFree"), peek64(daftar, 0))
+    if not sopan
+        callp(x11("XKillClient"), dpy, id)
+        return
+    be pesan = alloc(192)
+    poke(pesan, 0, "int", 33)
+    poke64(pesan, 32, id)
+    poke64(pesan, 40, atom("WM_PROTOCOLS"))
+    poke(pesan, 48, "int", 32)
+    poke64(pesan, 56, hapus)
+    callp(x11("XSendEvent"), dpy, id, 0, 0, pesan)
+    free(pesan)
+
+func pindahWorkspace(tujuan int)
+    if tujuan == ws
+        return
+    be ws = tujuan
+    be penuh = 0
+    susun()
+    if fokus[ws] == 0
+        setFokus(adaDiSini())
+    else
+        setFokus(fokus[ws])
+
+func kirim(tujuan int)
+    be i = cari(fokus[ws])
+    if i < 0 or tujuan == ws
+        return
+    be w = wins[i]
+    be w.ws = tujuan
+    be fokus[tujuan] = w.id
+    be fokus[ws] = 0
+    be penuh = 0
+    susun()
+    setFokus(adaDiSini())
+
+# arah: 0 kiri, 1 bawah, 2 atas, 3 kanan. Pilih jendela terdekat di arah itu
+func geserFokus(arah int)
+    be i = cari(fokus[ws])
+    if i < 0
+        return
+    be at = alloc(136)
+    callp(x11("XGetWindowAttributes"), dpy, fokus[ws], at)
+    be cx = peek(at, 0, "int") * 2 + peek(at, 8, "int")
+    be cy = peek(at, 4, "int") * 2 + peek(at, 12, "int")
+    be pilih = 0
+    be jarak = 1000000000
+    for w in wins
+        if w.ws == ws and w.id != fokus[ws]
+            callp(x11("XGetWindowAttributes"), dpy, w.id, at)
+            be dx = peek(at, 0, "int") * 2 + peek(at, 8, "int") - cx
+            be dy = peek(at, 4, "int") * 2 + peek(at, 12, "int") - cy
+            be maju = 0 - dx
+            be samping = dy
+            if arah == 1
+                be maju = dy
+                be samping = dx
+            else if arah == 2
+                be maju = 0 - dy
+                be samping = dx
+            else if arah == 3
+                be maju = dx
+                be samping = dy
+            if samping < 0
+                be samping = 0 - samping
+            if maju > 0 and maju + samping * 2 < jarak
+                be jarak = maju + samping * 2
+                be pilih = w.id
+    free(at)
+    if pilih != 0
+        if penuh != 0
+            be penuh = 0
+            susun()
+        setFokus(pilih)
+
+func jadikanUtama()
+    be i = cari(fokus[ws])
+    if i < 0
+        return
+    be w = wins[i]
+    remove(wins, i)
+    be baru = [w]
+    for lain in wins
+        add(baru, lain)
+    be wins = baru
+    susun()
+
+# ---- tombol dan mouse
+func kodeTombol(simbol int) int
+    return callp(x11("XKeysymToKeycode"), dpy, simbol) & 255
+
+func ambilTombol()
+    # Return, spasi, q f h j k l e, 1..4
+    be daftar = [65293, 32, 113, 102, 104, 106, 107, 108, 101, 49, 50, 51, 52]
+    # diulang dengan CapsLock / NumLock menyala, dan dengan Shift
+    be tambahan = [0, 2, 16, 18]
+    for simbol in daftar
+        be kode = kodeTombol(simbol)
+        for t in tambahan
+            callp(x11("XGrabKey"), dpy, kode, modUtama + t, root, 1, 1, 1)
+            callp(x11("XGrabKey"), dpy, kode, modUtama + t + 1, root, 1, 1, 1)
+    for tombol in [1, 3]
+        for t in tambahan
+            callp(x11("XGrabButton"), dpy, tombol, modUtama + t, root, 0, 76, 1, 1, 0, 0)
+
+func tombolDitekan(kode int, status int)
+    be shift = status & 1 != 0
+    be i = cari(fokus[ws])
+    if kode == kodeTombol(65293)
+        if shift
+            jadikanUtama()
+        else
+            jalankan(env("TERMINAL", "xterm -bg '#111111' -fg '#dddddd'"))
+    else if kode == kodeTombol(101)
+        if shift
+            be jalan = false
+        else
+            jalankan(env("NWM_FILES", "pcmanfm"))
+    else if kode == kodeTombol(113) and shift
+        if i >= 0
+            tutup(fokus[ws])
+    else if kode == kodeTombol(32)
+        if i >= 0
+            be w = wins[i]
+            be w.floating = not w.floating
+            be penuh = 0
+            susun()
+    else if kode == kodeTombol(102)
+        if i >= 0
+            if penuh == fokus[ws]
+                be penuh = 0
+            else
+                be penuh = fokus[ws]
+            susun()
+    else if kode == kodeTombol(104)
+        geserFokus(0)
+    else if kode == kodeTombol(106)
+        geserFokus(1)
+    else if kode == kodeTombol(107)
+        geserFokus(2)
+    else if kode == kodeTombol(108)
+        geserFokus(3)
+    else
+        for n in range(4)
+            if kode == kodeTombol(49 + n)
+                if shift
+                    kirim(n)
+                else
+                    pindahWorkspace(n)
+
+func mouseDitekan()
+    be jendela = peek64(ev, 32)
+    be anak = peek64(ev, 48)
+    be tombol = peek(ev, 84, "int")
+    if jendela == bar
+        be px = peek(ev, 64, "int")
+        if px >= 2 and px < 106
+            pindahWorkspace(idiv(px - 2, 26))
+        return
+    be i = cari(anak)
+    if i < 0 or anak == penuh
+        return
+    be at = alloc(136)
+    callp(x11("XGetWindowAttributes"), dpy, anak, at)
+    be geserId = anak
+    be geserTombol = tombol
+    be awalX = peek(ev, 72, "int")
+    be awalY = peek(ev, 76, "int")
+    be awalKx = peek(at, 0, "int")
+    be awalKy = peek(at, 4, "int")
+    be awalKw = peek(at, 8, "int")
+    be awalKh = peek(at, 12, "int")
+    free(at)
+    setFokus(anak)
+
+func mouseBergerak()
+    be i = cari(geserId)
+    if i < 0
+        return
+    be dx = peek(ev, 72, "int") - awalX
+    be dy = peek(ev, 76, "int") - awalY
+    be w = wins[i]
+    if not w.floating
+        # jendela tiling baru dicabut jadi floating sesudah benar-benar digeser
+        if dx > 0 - 6 and dx < 6 and dy > 0 - 6 and dy < 6
+            return
+        be w.floating = true
+        be w.x = awalKx
+        be w.y = awalKy
+        be w.w = awalKw
+        be w.h = awalKh
+        susun()
+    if geserTombol == 1
+        be w.x = awalKx + dx
+        be w.y = awalKy + dy
+        # sebagian jendela harus tetap kelihatan, supaya tidak hilang di luar layar
+        if w.x < 40 - w.w
+            be w.x = 40 - w.w
+        if w.x > lebar - 40
+            be w.x = lebar - 40
+        if w.y < 0
+            be w.y = 0
+        if w.y > tinggi - tinggiBar - 20
+            be w.y = tinggi - tinggiBar - 20
+    else
+        be w.w = awalKw + dx
+        be w.h = awalKh + dy
+        if w.w < 100
+            be w.w = 100
+        if w.h < 60
+            be w.h = 60
+    letak(w.id, w.x, w.y, w.w, w.h)
+
+# ---- wallpaper
+func bacaBmp(path string, gambar int) bool
+    be fd = sysCall(2, cstr(path), 0, 0, 0, 0, 0)
+    if fd < 0
+        return false
+    be ukuran = sysCall(8, fd, 0, 2, 0, 0, 0)
+    sysCall(8, fd, 0, 0, 0, 0, 0)
+    if ukuran < 54 or ukuran > 67108864
+        sysCall(3, fd, 0, 0, 0, 0, 0)
+        return false
+    be d = alloc(ukuran + 8)
+    be ada = 0
+    loop ada < ukuran
+        be n = sysCall(0, fd, d + ada, ukuran - ada, 0, 0, 0)
+        if n <= 0
+            break
+        be ada += n
+    sysCall(3, fd, 0, 0, 0, 0, 0)
+    be w = peek(d, 18, "int")
+    be h = peek(d, 22, "int")
+    be terbalik = true
+    if h < 0
+        be h = 0 - h
+        be terbalik = false
+    be byte = idiv(peek(d, 28, "int16"), 8)
+    be awal = peek(d, 10, "int")
+    be sah = ada == ukuran and peek8(d, 0) == 66 and peek8(d, 1) == 77 and w > 0 and h > 0 and w <= 8192 and h <= 8192 and (byte == 3 or byte == 4)
+    if sah
+        be baris = idiv(w * byte + 3, 4) * 4
+        be sah = awal + baris * h <= ukuran
+        if sah
+            for y in range(tinggi)
+                be sy = idiv(y * h, tinggi)
+                if terbalik
+                    be sy = h - 1 - sy
+                be asal = d + awal + sy * baris
+                be o = gambar + y * lebar * 4
+                for px in range(lebar)
+                    poke(o, px * 4, "int", peek(asal, idiv(px * w, lebar) * byte, "int") & 16777215)
+    free(d)
+    return sah
+
+func pasangWallpaper()
+    be scr = callp(x11("XDefaultScreen"), dpy)
+    be dalam = sx32(callp(x11("XDefaultDepth"), dpy, scr))
+    be peta = callp(x11("XCreatePixmap"), dpy, root, lebar, tinggi, dalam)
+    be pgc = callp(x11("XCreateGC"), dpy, peta, 0, 0)
+    be data = alloc(lebar * tinggi * 4)
+    if bacaBmp(env("NWM_WALLPAPER", env("HOME", "") + "/.config/nwm/wallpaper.bmp"), data)
+        be vis = callp(x11("XDefaultVisual"), dpy, scr)
+        be img = callp(x11("XCreateImage"), dpy, vis, dalam, 2, 0, data, lebar, tinggi, 32, 0)
+        callp(x11("XPutImage"), dpy, peta, pgc, img, 0, 0, 0, 0, lebar, tinggi)
+    else
+        # gradasi biru gelap
+        for y in range(tinggi)
+            be c = (18 + idiv(y * 20, tinggi)) * 65536 + (24 + idiv(y * 40, tinggi)) * 256 + 44 + idiv(y * 70, tinggi)
+            callp(x11("XSetForeground"), dpy, pgc, c)
+            callp(x11("XFillRectangle"), dpy, peta, pgc, 0, y, lebar, 1)
+    callp(x11("XSetWindowBackgroundPixmap"), dpy, root, peta)
+    callp(x11("XClearWindow"), dpy, root)
+
+# ---- mulai
+func mulai() bool
+    be dpy = callp(x11("XOpenDisplay"), 0)
+    if dpy == 0
+        print "nwm: cannot open the display (is DISPLAY set?)"
+        return false
+    be scr = callp(x11("XDefaultScreen"), dpy)
+    be root = callp(x11("XRootWindow"), dpy, scr)
+    be lebar = sx32(callp(x11("XDisplayWidth"), dpy, scr))
+    be tinggi = sx32(callp(x11("XDisplayHeight"), dpy, scr))
+    if env("NWM_MOD", "") == "alt"
+        be modUtama = 8
+    callp(x11("XSetErrorHandler"), callback("galatX"))
+    # minta jadi pengatur jendela; hanya boleh ada satu
+    be adaWmLain = false
+    callp(x11("XSelectInput"), dpy, root, 1572864)
+    callp(x11("XSync"), dpy, 0)
+    if adaWmLain
+        print "nwm: another window manager is already running"
+        return false
+    pasangWallpaper()
+    callp(x11("XDefineCursor"), dpy, root, callp(x11("XCreateFontCursor"), dpy, 68))
+    be bar = callp(x11("XCreateSimpleWindow"), dpy, root, 0, tinggi - tinggiBar, lebar, tinggiBar, 0, 0, 1118481)
+    be atur = alloc(112)
+    poke(atur, 88, "int", 1)           # override_redirect: bar tidak ikut diatur
+    callp(x11("XChangeWindowAttributes"), dpy, bar, 512, atur)
+    free(atur)
+    callp(x11("XSelectInput"), dpy, bar, 32772)     # klik dan gambar ulang
+    callp(x11("XMapWindow"), dpy, bar)
+    be gc = callp(x11("XCreateGC"), dpy, bar, 0, 0)
+    ambilTombol()
+    # jendela yang sudah ada sebelum nwm jalan
+    be r = alloc(32)
+    if callp(x11("XQueryTree"), dpy, root, r, r + 8, r + 16, r + 24) != 0
+        be anak = peek64(r, 16)
+        be at = alloc(136)
+        for i in range(peek(r, 24, "int"))
+            be id = peek64(anak, i * 8)
+            if callp(x11("XGetWindowAttributes"), dpy, id, at) != 0 and peek(at, 92, "int") == 2
+                kelola(id)
+        free(at)
+        if anak != 0
+            callp(x11("XFree"), anak)
+    free(r)
+    gambarBar()
+    return true
+
+func urus()
+    be jenis = peek(ev, 0, "int")
+    options jenis
+        option 2
+            tombolDitekan(peek(ev, 84, "int"), peek(ev, 80, "int"))
+        option 4
+            mouseDitekan()
+        option 5
+            be geserId = 0
+        option 6
+            mouseBergerak()
+        option 7
+            be id = peek64(ev, 32)
+            if cari(id) >= 0 and geserId == 0 and id != fokus[ws]
+                setFokus(id)
+        option 12
+            gambarBar()
+        option 17
+            lepas(peek64(ev, 40))
+        option 18
+            lepas(peek64(ev, 40))
+        option 20
+            be id = peek64(ev, 40)
+            kelola(id)
+            callp(x11("XMapWindow"), dpy, id)
+        option 23
+            # jendela minta ukuran / posisi sendiri: yang belum diatur dan yang floating dituruti
+            be id = peek64(ev, 40)
+            be i = cari(id)
+            be boleh = i < 0
+            if i >= 0
+                be w = wins[i]
+                if w.floating and w.id != penuh
+                    be boleh = true
+                    be minta = peek64(ev, 88)
+                    if minta & 4 != 0
+                        be w.w = peek(ev, 56, "int")
+                    if minta & 8 != 0
+                        be w.h = peek(ev, 60, "int")
+            if boleh
+                be c = alloc(40)
+                for k in range(5)
+                    poke(c, k * 4, "int", peek(ev, 48 + k * 4, "int"))
+                poke64(c, 24, peek64(ev, 72))
+                poke(c, 32, "int", peek(ev, 80, "int"))
+                callp(x11("XConfigureWindow"), dpy, id, peek64(ev, 88), c)
+                free(c)
+            else
+                susun()
+        option 28
+            if peek64(ev, 32) == fokus[ws]
+                gambarBar()
+        else
+            return
+
+if mulai()
+    # tunggu kejadian dari server X; paling lama 1 detik supaya jam di bar tetap jalan
+    be pf = alloc(8)
+    be sambungan = sx32(callp(x11("XConnectionNumber"), dpy))
+    poke(pf, 0, "int", sambungan)
+    be menit = 0
+    loop jalan
+        loop jalan and sx32(callp(x11("XPending"), dpy)) > 0
+            callp(x11("XNextEvent"), dpy, ev)
+            urus()
+        be sekarang = idiv(callp(libc("time"), 0), 60)
+        if sekarang != menit
+            be menit = sekarang
+            gambarBar()
+        callp(x11("XFlush"), dpy)
+        poke(pf, 4, "int16", 1)
+        callp(libc("poll"), pf, 1, 1000)
+    callp(x11("XCloseDisplay"), dpy)
