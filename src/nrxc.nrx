@@ -3883,6 +3883,9 @@ func blok(batas int)
                 add(litIdx, len(litTeks) - 1)
                 d32(0)
             else if tipeList(td)
+                be isiList = slice(td, 5)
+                if isiList != "" and indexOf(split("int float double bool string list map json"), isiList) < 0 and cariStruct(isiList) < 0
+                    galatK(234, "unknown item type " + isiList + ", use: int, float, double, bool, string, list, map, json, or a type name")
                 panggilNama("listBaru", 0)
                 hex("58")                 # pop rax
             else if tipeMap(td)
@@ -4545,6 +4548,9 @@ func bacaSumber(nama string)
         be b = trim(buangKomentar(baris))
         if b == ""
             continue
+        # dllFn di program sendiri butuh ELF dinamis, sama seperti blok ffi
+        if contains(b, "dllFn(") and berkasPengguna(nama)
+            be adaFfi = true
         if substr(b, 0, 3) == "ex " and substr(baris, 0, 1) != " "
             be b = trim(slice(b, 3))
         if substr(b, 0, 3) == "im " and substr(baris, 0, 1) != " "
@@ -4700,8 +4706,7 @@ func bacaSumber(nama string)
                     be tdecl = normTipe(kata[1])
                 else
                     galat("correct form: be name type   or   be name list type")
-                if len(kata) == 3 and kata[1] == "list" and not contains("int float double bool string list map json", kata[2])
-                    galatK(234, "unknown item type " + kata[2] + ", use: int, float, double, bool, string, list, map, json")
+                # nama type buatan sendiri baru bisa diperiksa saat kode dibuat (type boleh ditulis di bawah)
                 add(jenis, "d")
                 add(arg, kata[0])
                 be isiB[len(isiB) - 1] = tdecl
@@ -4944,11 +4949,19 @@ func elfDinamis(keluar string, gb int, ukSection int, kurKode int, entL int)
     dynL(HD, 7, 8, 72)
     dynL(HD, 8, 9, 24)
     dynL(HD, 9, 30, 8)
-    be hL = CreateFileA(keluar, 1073741824, 0, 0, 2, 128, 0)
+    be hL = bukaKeluaran(keluar)
     be tulisL = newBuffer(8)
     WriteFile(hL, HD, 4096, tulisL, 0)
     WriteFile(hL, B + RAW, kurKode, tulisL, 0)
     CloseHandle(hL)
+
+# buat file hasil; berhenti dengan pesan kalau tidak bisa (misalnya foldernya tidak ada)
+func bukaKeluaran(keluar string) int
+    be h = CreateFileA(keluar, 1073741824, 0, 0, 2, 128, 0)
+    if h < 0
+        print "Error: cannot write " keluar " (does the folder exist?)"
+        exit(1)
+    return h
 
 # ---------------------------------------------------------------- compiler
 func kompilasi(sumber string, keluar string)
@@ -5246,7 +5259,7 @@ func kompilasi(sumber string, keluar string)
         w64(152, 0)
         w64(160, ukDataL)
         w64(168, 4096)
-        be hL = CreateFileA(keluar, 1073741824, 0, 0, 2, 128, 0)
+        be hL = bukaKeluaran(keluar)
         be tulisL = newBuffer(8)
         be nolL = newBuffer(4096)
         WriteFile(hL, B, 176, tulisL, 0)
@@ -5331,7 +5344,7 @@ func kompilasi(sumber string, keluar string)
         w32(s + 48, ukData + EFI_ARENA)
 
     # --- tulis ke disk (byte mentah)
-    be h = CreateFileA(keluar, 1073741824, 0, 0, 2, 128, 0)
+    be h = bukaKeluaran(keluar)
     be tertulis = newBuffer(8)
     WriteFile(h, B, total, tertulis, 0)
     CloseHandle(h)
