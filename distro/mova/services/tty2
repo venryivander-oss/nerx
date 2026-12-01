@@ -1,0 +1,3 @@
+#!/bin/sh
+# layar teks cadangan: Ctrl+Alt+F2
+exec agetty --noclear tty2 linux

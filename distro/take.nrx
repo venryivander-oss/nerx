@@ -85,7 +85,10 @@ func bacaDaftar(file string) list string
 
 func apply(file string)
     be mau = bacaDaftar(file)
-    be berkas = keVariabel("TAKE_STATE", "/var/lib/take") + "/applied"
+    be folder = keVariabel("TAKE_STATE", "/var/lib/take")
+    if shCode("mkdir -p '" + folder + "' 2>/dev/null && test -w '" + folder + "'") != 0
+        gagal("cannot write to " + folder + ", try: sudo take apply")
+    be berkas = folder + "/applied"
     be dulu list string
     if fileExists(berkas)
         be dulu = baris(readFile(berkas))
@@ -138,7 +141,6 @@ func apply(file string)
         for p in hapus
             add(milik, p)              # masih terpasang, coba lagi lain kali
 
-    sh "mkdir -p '" keVariabel("TAKE_STATE", "/var/lib/take") "'"
     be teks = ""
     for p in milik
         be teks += p + "\n"

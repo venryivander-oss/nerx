@@ -1,0 +1,3 @@
+#!/bin/sh
+# jaringan kabel; wifi belum diurus
+exec dhcpcd -B -q

@@ -1,0 +1,31 @@
+#!/bin/sh
+# Gemmova dengan mova sebagai init: pekerjaan yang biasanya dilakukan systemd saat nyala.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+mount -o remount,rw /
+mountpoint -q /dev/shm || { mkdir -p /dev/shm; mount -t tmpfs -o mode=1777,nosuid,nodev shm /dev/shm; }
+mountpoint -q /tmp || mount -t tmpfs -o mode=1777,nosuid,nodev tmp /tmp
+mountpoint -q /sys/fs/cgroup || mount -t cgroup2 cgroup2 /sys/fs/cgroup
+cat /etc/hostname > /proc/sys/kernel/hostname
+
+# perangkat (keyboard, mouse, GPU, disk, kartu jaringan)
+/usr/lib/systemd/systemd-udevd --daemon
+udevadm trigger --action=add --type=subsystems
+udevadm trigger --action=add --type=devices
+udevadm settle --timeout=10
+
+mount -a
+/usr/lib/systemd/systemd-modules-load
+/usr/lib/systemd/systemd-sysctl
+systemd-tmpfiles --create --remove --boot >/dev/null 2>&1
+rm -f /run/nologin
+ip link set lo up
+
+# /etc/resolv.conf menunjuk ke sini; dhcpcd yang mengisinya
+mkdir -p /run/systemd/resolve
+: > /run/systemd/resolve/stub-resolv.conf
+
+# tanpa logind, server X harus jalan sebagai root. Hanya berlaku untuk boot ini (bind mount).
+printf 'allowed_users=console\nneeds_root_rights=yes\n' > /run/xwrapper
+[ -e /etc/X11/Xwrapper.config ] || : > /etc/X11/Xwrapper.config
+mount --bind /run/xwrapper /etc/X11/Xwrapper.config
+exit 0

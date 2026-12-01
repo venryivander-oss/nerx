@@ -1,0 +1,4 @@
+#!/bin/sh
+umount /etc/X11/Xwrapper.config 2>/dev/null
+umount /boot 2>/dev/null
+exit 0

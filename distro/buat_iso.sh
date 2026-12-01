@@ -1,14 +1,18 @@
 #!/bin/sh
 # Gemmova: buat ISO live yang boot langsung ke desktop nwm. Dijalankan sebagai root di Arch Linux:
 #   sh buat_iso.sh
-# Perlu paket archiso dan binari out/nwm. Hasilnya di out/iso/.
+# Perlu paket archiso dan binari Linux di out/: nwm, take, mova (nerx build X.nrx -o out/X),
+# gemmova-install (nerx build install.nrx -o out/gemmova-install) dan nerx-linux (dari folder src: nerx build nrxc.nrx -o ../distro/out/nerx-linux).
+# Hasilnya di out/iso/.
 set -e
 cd "$(dirname "$0")"
 SUMBER="$PWD"
 
 [ "$(id -u)" = 0 ] || { echo "run this as root"; exit 1; }
 command -v mkarchiso >/dev/null || { echo "archiso is missing: pacman -S archiso"; exit 1; }
-[ -f out/nwm ] || { echo "out/nwm is missing: build it first (nerx build nwm.nrx -o out/nwm)"; exit 1; }
+for b in nwm take mova gemmova-install nerx-linux; do
+    [ -f "out/$b" ] || { echo "out/$b is missing: build it first (see the comments at the top)"; exit 1; }
+done
 
 # dikerjakan di disk Linux sendiri: izin file dan tautan tidak jalan di folder Windows
 KERJA="${KERJA:-/var/tmp/gemmova}"
@@ -21,10 +25,20 @@ A="$P/airootfs"
 # ---- paket tambahan di atas profil resmi Arch
 printf '%s\n' xorg-server xorg-xinit xorg-fonts-misc xterm pcmanfm mesa >> "$P/packages.x86_64"
 
-# ---- desktop dan perintah take
+# ---- desktop, take, mova (mova belum jadi init, baru ikut dibawa), dan compiler Nerx
 install -Dm755 out/nwm "$A/usr/local/bin/nwm"
-printf '#!/bin/sh\nexec pacman "$@"\n' > "$A/usr/local/bin/take"
-printf 'xterm -bg "#111111" -fg "#dddddd" &\nexec nwm\n' > "$A/root/.xinitrc"
+install -Dm755 out/take "$A/usr/local/bin/take"
+install -Dm755 out/mova "$A/usr/local/bin/mova"
+install -Dm755 out/gemmova-install "$A/usr/local/bin/gemmova-install"
+cp -r mova "$A/etc/mova"
+install -Dm755 out/nerx-linux "$A/usr/local/lib/nerx/nerx"
+cp ../src/prelude.nrx ../src/pustaka.nrx "$A/usr/local/lib/nerx/"
+cp -r ../src/lib "$A/usr/local/lib/nerx/lib"
+printf '#!/bin/sh\nexec /usr/local/lib/nerx/nerx "$@"\n' > "$A/usr/local/bin/nerx"
+# contoh untuk take apply
+mkdir -p "$A/etc/gemmova"
+printf '# take apply\nbe packages list string\n# add(packages, "firefox")\n' > "$A/etc/gemmova/system.nrx"
+printf 'xterm -bg "#111111" -fg "#dddddd" -e sh -c "echo To install Gemmova, type: gemmova-install; exec zsh" &\nexec nwm\n' > "$A/root/.xinitrc"
 # masuk otomatis di layar pertama (bawaan profil), lalu langsung ke desktop
 cat >> "$A/root/.zlogin" <<'AKHIR'
 
@@ -36,9 +50,20 @@ if [ "$(tty)" = /dev/tty1 ]; then
 fi
 AKHIR
 
+# ---- boot: bawaan profil menunggu jam tersinkron dari internet (39 detik di VirtualBox)
+ln -sf /dev/null "$A/etc/systemd/system/systemd-time-wait-sync.service"
+# cache pustaka sudah dibuat saat ISO dirakit, tidak perlu disusun ulang tiap boot
+ln -sf /dev/null "$A/etc/systemd/system/ldconfig.service"
+# kunci paket disiapkan 10 detik setelah nyala, supaya desktop tidak menunggunya
+rm "$A/etc/systemd/system/multi-user.target.wants/pacman-init.service"
+printf '[Unit]\nDescription=Initialize the pacman keyring shortly after boot\n\n[Timer]\nOnActiveSec=10\nAccuracySec=1\n' > "$A/etc/systemd/system/pacman-init.timer"
+mkdir -p "$A/etc/systemd/system/timers.target.wants"
+ln -sf ../pacman-init.timer "$A/etc/systemd/system/timers.target.wants/pacman-init.timer"
+
 # ---- nama
+echo gemmova > "$A/etc/hostname"
 sed -i 's/^iso_name=.*/iso_name="gemmova"/; s/^iso_label=.*/iso_label="GEMMOVA_$(date +%Y%m)"/; s/^iso_publisher=.*/iso_publisher="Gemmova"/; s/^iso_application=.*/iso_application="Gemmova Live"/' "$P/profiledef.sh"
-sed -i '/^file_permissions=(/a\  ["/usr/local/bin/nwm"]="0:0:755"\n  ["/usr/local/bin/take"]="0:0:755"' "$P/profiledef.sh"
+sed -i '/^file_permissions=(/a\  ["/usr/local/bin/nwm"]="0:0:755"\n  ["/usr/local/bin/take"]="0:0:755"\n  ["/usr/local/bin/mova"]="0:0:755"\n  ["/usr/local/bin/gemmova-install"]="0:0:755"\n  ["/usr/local/bin/nerx"]="0:0:755"\n  ["/usr/local/lib/nerx/nerx"]="0:0:755"' "$P/profiledef.sh"
 for f in "$P"/grub/*.cfg "$P"/efiboot/loader/entries/*.conf "$P"/syslinux/*.cfg; do
     [ -f "$f" ] && sed -i 's/Arch Linux install medium/Gemmova/g' "$f"
 done

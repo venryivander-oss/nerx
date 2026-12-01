@@ -1,0 +1,185 @@
+# gemmova-install: pasang Gemmova dari ISO live ke satu disk (disknya DIHAPUS seluruhnya).
+#   nerx build distro/install.nrx -o distro/out/gemmova-install
+# Tidak butuh internet: isi sistem live disalin ke disk. Hanya untuk komputer UEFI.
+
+lib nrx_os
+lib nrx_crudfile
+
+func libc(nama string) int
+    return dllFn("libc.so.6", nama)
+
+func berhenti(pesan string)
+    print "install: " pesan
+    exit(1)
+
+func jalan(perintah string)
+    if shCode(perintah) != 0
+        berhenti("this command failed: " + perintah)
+
+func tanya(pesan string) string
+    return trim(askLine(pesan))
+
+func tanyaSandi(pesan string) string
+    shCode("stty -echo")
+    be s = askLine(pesan)
+    shCode("stty echo")
+    print ""
+    return s
+
+# hanya huruf kecil, angka, _ dan - ; diawali huruf
+func namaSah(nama string) bool
+    if nama == "" or len(nama) > 31 or nama == "root"
+        return false
+    be huruf = split(nama, "")
+    if not contains("abcdefghijklmnopqrstuvwxyz", huruf[0])
+        return false
+    for h in huruf
+        if not contains("abcdefghijklmnopqrstuvwxyz0123456789_-", h)
+            return false
+    return true
+
+# disk utuh yang bisa ditulis, tidak sedang dipakai, minimal 8 GB
+func pilihDisk() string
+    be boleh list string
+    print "Disks:"
+    for b in split(shText("lsblk -dnbpo NAME,TYPE,RO,SIZE"), "\n")
+        be k = split(b)
+        if len(k) >= 4 and k[1] == "disk" and k[2] == "0" and int(k[3]) >= 8000000000
+            if shCode("lsblk -nro MOUNTPOINTS " + k[0] + " | grep -q .") != 0
+                add(boleh, k[0])
+                be info = trim(shText("lsblk -dno SIZE,MODEL " + k[0]))
+                print "  " k[0] "   " info
+    if len(boleh) == 0
+        berhenti("no usable disk (need an unused disk of 8 GB or more)")
+    be disk = tanya("Install to which disk? ")
+    if not contains(boleh, disk)
+        berhenti("that is not in the list, nothing was changed")
+    return disk
+
+func partisi(disk string, nomor string) string
+    be huruf = split(disk, "")
+    if contains("0123456789", huruf[len(huruf) - 1])
+        return disk + "p" + nomor
+    return disk + nomor
+
+func tulis(path string, isi string)
+    writeFile("/mnt" + path, isi)
+
+func buang(daftar string)
+    for p in split(daftar)
+        jalan("rm -rf '/mnt" + p + "'")
+
+# sandi lewat pipa, tidak pernah jadi argumen perintah atau file
+func pasangSandi(nama string, sandi string)
+    be f = callp(libc("popen"), cstr("arch-chroot /mnt chpasswd"), cstr("w"))
+    if f == 0
+        berhenti("cannot run chpasswd")
+    callp(libc("fputs"), cstr(nama + ":" + sandi + "\n"), f)
+    if callp(libc("pclose"), f) != 0
+        berhenti("could not set the password")
+
+if trim(shText("id -u")) != "0"
+    berhenti("run this as root")
+if not fileExists("/run/archiso/airootfs/usr/local/bin/nwm")
+    berhenti("run this from the Gemmova live ISO")
+if shCode("test -d /sys/firmware/efi") != 0
+    berhenti("this computer did not boot in UEFI mode")
+
+print "Gemmova installer"
+print ""
+be disk = pilihDisk()
+print ""
+print "EVERYTHING on " disk " will be erased."
+if tanya("Type erase to continue: ") != "erase"
+    berhenti("cancelled, nothing was changed")
+
+be nama = tanya("User name: ")
+if not namaSah(nama)
+    berhenti("use lowercase letters, digits, - or _, starting with a letter")
+be sandi = tanyaSandi("Password: ")
+if len(sandi) < 4
+    berhenti("password needs at least 4 characters")
+if tanyaSandi("Password again: ") != sandi
+    berhenti("the passwords do not match")
+be otomatis = tanya("Log in automatically at boot? Anyone at this PC gets in. [y/N] ") == "y"
+be zona = tanya("Timezone, for example Asia/Jakarta [UTC]: ")
+if zona == ""
+    be zona = "UTC"
+if contains(zona, "'") or contains(zona, "..") or not fileExists("/usr/share/zoneinfo/" + zona)
+    berhenti("unknown timezone, nothing was changed")
+
+be esp = partisi(disk, "1")
+be akar = partisi(disk, "2")
+
+print "[1/5] partitioning " disk
+jalan("wipefs -af " + disk + " >/dev/null")
+jalan("sgdisk --zap-all " + disk + " >/dev/null")
+jalan("sgdisk -n1:0:+512M -t1:ef00 -n2:0:0 -t2:8300 " + disk + " >/dev/null")
+jalan("partprobe " + disk + " && udevadm settle")
+jalan("mkfs.fat -F32 " + esp + " >/dev/null")
+jalan("mkfs.ext4 -qF " + akar)
+
+print "[2/5] copying the system, this takes a while"
+jalan("mount " + akar + " /mnt")
+jalan("cp -ax /run/archiso/airootfs/. /mnt/")
+jalan("mkdir -p /mnt/boot && rm -rf /mnt/boot/* && mount " + esp + " /mnt/boot")
+jalan("cp /mnt/usr/lib/modules/*/vmlinuz /mnt/boot/vmlinuz-linux")
+
+print "[3/5] turning the live system into an installed one"
+# bawaan ISO live yang tidak boleh ikut
+buang("/etc/mkinitcpio.conf.d/archiso.conf /etc/systemd/system/getty@tty1.service.d")
+buang("/etc/systemd/system/etc-pacman.d-gnupg.mount /etc/systemd/system/pacman-init.service /etc/systemd/system/pacman-init.timer")
+buang("/etc/systemd/system/timers.target.wants/pacman-init.timer /etc/systemd/system/choose-mirror.service")
+buang("/etc/systemd/system/livecd-talk.service /etc/systemd/system/livecd-alsa-unmuter.service /etc/systemd/system/sound.target.wants/livecd-alsa-unmuter.service")
+buang("/etc/systemd/system/cloud-init.target.wants /etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service")
+for s in split("ModemManager choose-mirror hv_fcopy_daemon hv_kvp_daemon hv_vss_daemon livecd-talk pacman-init sshd vboxservice vmtoolsd vmware-vmblock-fuse")
+    buang("/etc/systemd/system/multi-user.target.wants/" + s + ".service")
+buang("/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service /etc/systemd/system/sockets.target.wants/pcscd.socket")
+buang("/etc/systemd/system/ldconfig.service /etc/systemd/system/sysinit.target.wants/systemd-time-wait-sync.service")
+buang("/etc/ssh/sshd_config.d/10-archiso.conf /etc/systemd/journald.conf.d/volatile-storage.conf /etc/systemd/logind.conf.d/do-not-suspend.conf")
+buang("/etc/systemd/system-generators/systemd-gpt-auto-generator /etc/motd /root/.automated_script.sh /root/.zlogin /root/.xinitrc")
+buang("/usr/local/bin/choose-mirror /usr/local/bin/Installation_guide /usr/local/bin/livecd-sound /usr/local/share/livecd-sound /usr/local/bin/gemmova-install")
+
+jalan("rm -f /mnt/etc/os-release")
+tulis("/etc/os-release", "NAME=\"Gemmova\"\nPRETTY_NAME=\"Gemmova\"\nID=gemmova\nID_LIKE=arch\nBUILD_ID=rolling\n")
+tulis("/etc/hostname", "gemmova\n")
+tulis("/etc/machine-id", "")
+jalan("ln -sf '/usr/share/zoneinfo/" + zona + "' /mnt/etc/localtime")
+jalan("genfstab -U /mnt > /mnt/etc/fstab")
+tulis("/etc/mkinitcpio.d/linux.preset", "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\n")
+jalan("arch-chroot /mnt mkinitcpio -P >/tmp/mkinitcpio.log 2>&1")
+jalan("arch-chroot /mnt sh -c 'pacman-key --init && pacman-key --populate archlinux' >/tmp/keyring.log 2>&1")
+
+print "[4/5] creating the user " nama
+jalan("arch-chroot /mnt useradd -m -G wheel -s /usr/bin/zsh " + nama)
+pasangSandi(nama, sandi)
+jalan("arch-chroot /mnt passwd -l root >/dev/null")
+tulis("/etc/sudoers.d/wheel", "%wheel ALL=(ALL:ALL) ALL\n")
+jalan("chmod 440 /mnt/etc/sudoers.d/wheel")
+be rumah = "/home/" + nama
+tulis(rumah + "/.zshrc", "PROMPT='%n@%m %~ %# '\n")
+tulis(rumah + "/.zprofile", "# start the desktop on the first screen\nif [ \"$(tty)\" = /dev/tty1 ]; then\n    startx\nfi\n")
+tulis(rumah + "/.xinitrc", "xterm -bg \"#111111\" -fg \"#dddddd\" &\nexec nwm\n")
+jalan("arch-chroot /mnt chown -R " + nama + ":" + nama + " " + rumah)
+if otomatis
+    jalan("mkdir -p /mnt/etc/systemd/system/getty@tty1.service.d")
+    tulis("/etc/systemd/system/getty@tty1.service.d/autologin.conf", "[Service]\nExecStart=\nExecStart=-/sbin/agetty -o '-p -f -- \\\\u' --noclear --autologin " + nama + " %I $TERM\n")
+
+# mova sebagai init (percobaan): layar pertama dan izin jalan untuk skripnya
+be masuk = "agetty --noclear tty1 linux"
+if otomatis
+    be masuk = "agetty --autologin " + nama + " --noclear tty1 linux"
+tulis("/etc/mova/services/tty1", "#!/bin/sh\nexec " + masuk + "\n")
+jalan("chmod 755 /mnt/etc/mova/boot /mnt/etc/mova/shutdown /mnt/etc/mova/services/*")
+
+print "[5/5] installing the boot loader"
+jalan("arch-chroot /mnt bootctl install >/tmp/bootctl.log 2>&1")
+tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 0\n")
+be uuid = trim(shText("blkid -s UUID -o value " + akar))
+tulis("/boot/loader/entries/gemmova.conf", "title Gemmova\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rw quiet\n")
+# tidak jadi bawaan: dipilih sekali dengan  sudo bootctl set-oneshot gemmova-mova.conf
+tulis("/boot/loader/entries/gemmova-mova.conf", "title Gemmova (mova, experimental)\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rw quiet init=/usr/local/bin/mova\n")
+
+jalan("sync && umount -R /mnt")
+print ""
+print "Done. Remove the ISO and type: reboot"
