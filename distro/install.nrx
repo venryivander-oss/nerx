@@ -117,10 +117,15 @@ jalan("sgdisk --zap-all " + disk + " >/dev/null")
 jalan("sgdisk -n1:0:+512M -t1:ef00 -n2:0:0 -t2:8300 " + disk + " >/dev/null")
 jalan("partprobe " + disk + " && udevadm settle")
 jalan("mkfs.fat -F32 " + esp + " >/dev/null")
-jalan("mkfs.ext4 -qF " + akar)
+jalan("mkfs.btrfs -qf " + akar)
+# @ = sistem (ikut snapshot), @home = file pribadi (tidak pernah ikut rollback)
+jalan("udevadm settle")
+# -t btrfs: tanpa itu mount bisa memakai jenis lama yang masih diingat
+jalan("mount -t btrfs " + akar + " /mnt && btrfs subvolume create /mnt/@ >/dev/null && btrfs subvolume create /mnt/@home >/dev/null && umount /mnt")
 
 print "[2/5] copying the system, this takes a while"
-jalan("mount " + akar + " /mnt")
+jalan("mount -t btrfs -o subvol=@,compress=zstd " + akar + " /mnt")
+jalan("mkdir -p /mnt/home && mount -t btrfs -o subvol=@home,compress=zstd " + akar + " /mnt/home")
 jalan("cp -ax /run/archiso/airootfs/. /mnt/")
 jalan("mkdir -p /mnt/boot && rm -rf /mnt/boot/* && mount " + esp + " /mnt/boot")
 jalan("cp /mnt/usr/lib/modules/*/vmlinuz /mnt/boot/vmlinuz-linux")
@@ -146,6 +151,11 @@ tulis("/etc/hostname", "gemmova\n")
 tulis("/etc/machine-id", "")
 jalan("ln -sf '/usr/share/zoneinfo/" + zona + "' /mnt/etc/localtime")
 jalan("genfstab -U /mnt > /mnt/etc/fstab")
+# subvolid menunjuk ke subvolume lama setelah rollback; cukup subvol=nama
+jalan("sed -i 's/subvolid=[0-9]*,//' /mnt/etc/fstab")
+# snapshot otomatis sebelum pacman (atau take) mengubah paket
+jalan("mkdir -p /mnt/etc/pacman.d/hooks")
+tulis("/etc/pacman.d/hooks/00-gemmova-snapshot.hook", "[Trigger]\nOperation = Install\nOperation = Upgrade\nOperation = Remove\nType = Package\nTarget = *\n\n[Action]\nDescription = Saving a Gemmova snapshot...\nWhen = PreTransaction\nExec = /usr/local/bin/take snapshot\nAbortOnFail\n")
 tulis("/etc/mkinitcpio.d/linux.preset", "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\n")
 jalan("arch-chroot /mnt mkinitcpio -P >/tmp/mkinitcpio.log 2>&1")
 jalan("arch-chroot /mnt sh -c 'pacman-key --init && pacman-key --populate archlinux' >/tmp/keyring.log 2>&1")
@@ -159,7 +169,7 @@ jalan("chmod 440 /mnt/etc/sudoers.d/wheel")
 be rumah = "/home/" + nama
 tulis(rumah + "/.zshrc", "PROMPT='%n@%m %~ %# '\n")
 tulis(rumah + "/.zprofile", "# start the desktop on the first screen\nif [ \"$(tty)\" = /dev/tty1 ]; then\n    startx\nfi\n")
-tulis(rumah + "/.xinitrc", "xterm -bg \"#111111\" -fg \"#dddddd\" &\nexec nwm\n")
+tulis(rumah + "/.xinitrc", "xterm -bg \"#1e1e2e\" -fg \"#cdd6f4\" -cr \"#b4befe\" -fa Monospace -fs 11 -b 12 &\nexec nwm\n")
 jalan("arch-chroot /mnt chown -R " + nama + ":" + nama + " " + rumah)
 if otomatis
     jalan("mkdir -p /mnt/etc/systemd/system/getty@tty1.service.d")
@@ -176,9 +186,9 @@ print "[5/5] installing the boot loader"
 jalan("arch-chroot /mnt bootctl install >/tmp/bootctl.log 2>&1")
 tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 0\n")
 be uuid = trim(shText("blkid -s UUID -o value " + akar))
-tulis("/boot/loader/entries/gemmova.conf", "title Gemmova\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rw quiet\n")
+tulis("/boot/loader/entries/gemmova.conf", "title Gemmova\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet\n")
 # tidak jadi bawaan: dipilih sekali dengan  sudo bootctl set-oneshot gemmova-mova.conf
-tulis("/boot/loader/entries/gemmova-mova.conf", "title Gemmova (mova, experimental)\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rw quiet init=/usr/local/bin/mova\n")
+tulis("/boot/loader/entries/gemmova-mova.conf", "title Gemmova (mova, experimental)\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet init=/usr/local/bin/mova\n")
 
 jalan("sync && umount -R /mnt")
 print ""

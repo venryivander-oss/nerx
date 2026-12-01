@@ -17,7 +17,7 @@ if [ ! -f out/nwm ]; then
     nerx build nwm.nrx -o out/nwm
 fi
 
-pacman -S --needed xorg-server xorg-xinit xorg-fonts-misc xterm pcmanfm
+pacman -S --needed xorg-server xorg-xinit xorg-fonts-misc xterm pcmanfm libxft libxext ttf-dejavu
 
 install -Dm755 out/nwm "$AKAR/usr/local/bin/nwm"
 # supaya muncul di layar login (display manager)

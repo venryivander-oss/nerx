@@ -1,7 +1,11 @@
 # take: perintah paket Gemmova.
 #   nerx build distro/take.nrx -o distro/out/take
 # take apply [file]   samakan paket dengan isi system.nrx (bawaan /etc/gemmova/system.nrx)
+# take snapshot       simpan keadaan sistem sekarang (otomatis tiap pacman mengubah paket)
+# take snapshots      daftar snapshot
+# take rollback [id]  kembalikan sistem ke snapshot (bawaan: yang terbaru), /home tidak disentuh
 # take ...            selain itu diteruskan apa adanya ke pacman
+# Snapshot butuh akar btrfs dengan subvolume @ (dibuat oleh gemmova-install).
 #
 # system.nrx adalah program Nerx biasa yang punya list bernama packages:
 #     be packages list string
@@ -148,8 +152,144 @@ func apply(file string)
     if not bisaHapus
         gagal("pacman could not remove some packages")
 
+# ---- snapshot dan rollback
+lock ATAS = "/run/gemmova-top"             # tingkat teratas btrfs dipasang di sini
+lock SIMPAN = 10                           # jumlah snapshot yang disimpan
+
+func bisaSnapshot() bool
+    return trim(shText("findmnt -no FSTYPE,FSROOT /")) == "btrfs /@"
+
+func harusRoot()
+    if trim(shText("id -u")) != "0"
+        gagal("this needs root, try it with sudo")
+
+func lepasAtas()
+    shCode("umount " + ATAS)
+
+func gagalLepas(pesan string)
+    lepasAtas()
+    gagal(pesan)
+
+func pasangAtas()
+    be dev = split(trim(shText("findmnt -no SOURCE /")), "[")[0]
+    if shCode("mkdir -p " + ATAS + " && mount -o subvolid=5 '" + dev + "' " + ATAS) != 0
+        gagal("cannot open the btrfs top level")
+    shCode("mkdir -p " + ATAS + "/snapshots")
+
+# nama snapshot adalah waktunya, jadi urutan nama = urutan waktu
+func semuaSnapshot() list string
+    return baris(shText("ls -1 " + ATAS + "/snapshots | sort"))
+
+func buatSnapshot()
+    harusRoot()
+    if not bisaSnapshot()
+        print "take: no snapshots on this system (root is not btrfs @)"
+        return
+    # kernel ada di partisi EFI, di luar btrfs: salin ke dalam supaya ikut tersimpan
+    for f in ["vmlinuz-linux", "initramfs-linux.img"]
+        if fileExists("/boot/" + f)
+            if shCode("mkdir -p /var/lib/gemmova/boot && { cmp -s /boot/" + f + " /var/lib/gemmova/boot/" + f + " || cp /boot/" + f + " /var/lib/gemmova/boot/" + f + "; }") != 0
+                gagal("cannot save the kernel, no snapshot taken")
+    pasangAtas()
+    be nama = trim(shText("date +%Y%m%d-%H%M%S"))
+    if contains(semuaSnapshot(), nama)
+        lepasAtas()
+        return                             # sudah ada snapshot di detik yang sama
+    if shCode("btrfs subvolume snapshot -r " + ATAS + "/@ " + ATAS + "/snapshots/" + nama + " >/dev/null") != 0
+        gagalLepas("snapshot failed")
+    be semua = semuaSnapshot()
+    for i in range(len(semua) - SIMPAN)
+        shCode("btrfs subvolume delete " + ATAS + "/snapshots/" + semua[i] + " >/dev/null")
+    lepasAtas()
+    print "take: snapshot " nama
+
+func daftarSnapshot()
+    harusRoot()
+    if not bisaSnapshot()
+        gagal("no snapshots on this system (root is not btrfs @)")
+    pasangAtas()
+    be semua = semuaSnapshot()
+    lepasAtas()
+    if len(semua) == 0
+        print "take: no snapshots yet"
+    for s in semua
+        print s
+
+# "nama versi" per baris menjadi map nama -> versi
+func paket(perintah string) map string
+    be hasil map string
+    for b in baris(shText(perintah))
+        be k = split(b)
+        if len(k) == 2
+            be hasil[k[0]] = k[1]
+    return hasil
+
+func rollback(minta string)
+    harusRoot()
+    if not bisaSnapshot()
+        gagal("no snapshots on this system (root is not btrfs @)")
+    pasangAtas()
+    be semua = semuaSnapshot()
+    if len(semua) == 0
+        gagalLepas("no snapshots yet")
+    be nama = minta
+    if nama == ""
+        be nama = semua[len(semua) - 1]
+    if not contains(semua, nama)
+        gagalLepas("no such snapshot: " + nama + " (see: sudo take snapshots)")
+    be isi = ATAS + "/snapshots/" + nama
+    be kini = paket("pacman -Q")
+    be lama = paket("pacman -Q --dbpath " + isi + "/var/lib/pacman 2>/dev/null")
+    if len(keys(lama)) == 0
+        gagalLepas("cannot read the packages of that snapshot")
+
+    print "Roll back to " nama
+    for p in keys(kini)
+        if not contains(lama, p)
+            print "  will remove (installed later): " p
+        else if lama[p] != kini[p]
+            print "  will change: " p " " kini[p] " -> " lama[p]
+    for p in keys(lama)
+        if not contains(kini, p)
+            print "  will bring back: " p
+    print "Changes to system files after that moment are lost too. /home is kept."
+    be jawab = trim(askLine("roll back? [y/N] "))
+    if jawab != "y" and jawab != "Y"
+        gagalLepas("cancelled, nothing was changed")
+
+    # akar yang sekarang disisihkan (bukan dihapus), lalu snapshot dijadikan akar baru
+    # hanya satu yang disimpan; -R karena systemd membuat subvolume di dalamnya
+    for d in baris(shText("ls -1 " + ATAS + " | grep '^before-rollback'"))
+        shCode("btrfs subvolume delete -R " + ATAS + "/" + d + " >/dev/null 2>&1")
+    # nama unik dan mv -T: kalau yang lama gagal terhapus, akar tidak boleh pindah ke DALAMnya
+    be sisih = ATAS + "/before-rollback-" + trim(shText("date +%Y%m%d-%H%M%S"))
+    if shCode("mv -T " + ATAS + "/@ " + sisih) != 0
+        gagalLepas("cannot move the current system aside, nothing was changed")
+    if shCode("btrfs subvolume snapshot " + isi + " " + ATAS + "/@ >/dev/null") != 0
+        shCode("mv -T " + sisih + " " + ATAS + "/@")
+        gagalLepas("rollback failed, nothing was changed")
+    # snapshot dibuat saat pacman sedang jalan, jadi kuncinya ikut tersimpan
+    shCode("rm -f " + ATAS + "/@/var/lib/pacman/db.lck")
+    be kernel = shCode("test ! -d " + ATAS + "/@/var/lib/gemmova/boot || cp " + ATAS + "/@/var/lib/gemmova/boot/* /boot/")
+    shCode("sync")
+    lepasAtas()
+    if kernel != 0
+        gagal("system rolled back but the old kernel could not be copied to /boot")
+    print "Done. Reboot now, anything written before the reboot is lost."
+
 be a = args()
-if len(a) >= 1 and a[0] == "apply"
+if len(a) == 1 and a[0] == "snapshot"
+    buatSnapshot()
+else if len(a) == 1 and a[0] == "snapshots"
+    daftarSnapshot()
+else if len(a) >= 1 and a[0] == "rollback"
+    if len(a) > 2
+        gagal("usage: take rollback [id]")
+    be minta = ""
+    if len(a) == 2
+        be minta = a[1]
+    rollback(minta)
+else if len(a) >= 1 and a[0] == "apply"
     if len(a) > 2
         gagal("usage: take apply [file]")
     be file = "/etc/gemmova/system.nrx"

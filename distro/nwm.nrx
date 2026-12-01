@@ -29,8 +29,20 @@ be bar = 0
 be gc = 0
 be lebar = 0
 be tinggi = 0
-be tinggiBar = 22
+be tinggiBar = 30
 be tepi = 2
+be sela = 10                           # jarak antar jendela dan ke tepi layar
+be lekuk = 12                          # jari-jari sudut bulat
+be atasIsi = 50                        # batas atas area jendela (di bawah bar)
+be kanvas = 0                          # bar digambar di sini dulu supaya tidak berkedip
+be huruf = 0                           # font Xft
+be lukis = 0                           # XftDraw ke kanvas
+be kotak = alloc(512)                  # daftar XRectangle untuk sudut bulat
+be teksBuf = alloc(128)
+be cat = alloc(16)                     # XftColor
+be ukur = alloc(16)                    # XGlyphInfo
+be fmtJam = cstr("%a %d %b   %H:%M")
+be fmtRam = cstr("RAM %d%%")
 be ws = 0
 be modUtama = 64                       # Mod4 = Super
 be penuh = 0                           # id jendela yang layar penuh
@@ -85,61 +97,141 @@ func cari(id int) int
             return i
     return 0 - 1
 
+# ---- sudut bulat (ekstensi Shape): jendela dipotong jadi persegi panjang per baris
+func satuKotak(n int, px int, py int, pw int, ph int)
+    poke(kotak, n * 8, "int16", px)
+    poke(kotak, n * 8 + 2, "int16", py)
+    poke(kotak, n * 8 + 4, "int16", pw)
+    poke(kotak, n * 8 + 6, "int16", ph)
+
+# jenis 0 = bentuk luar (termasuk garis tepi), 1 = bagian isi
+func potong(id int, jenis int, pw int, ph int, r int, geser int)
+    be n = 0
+    for i in range(r)
+        be dx = 0
+        loop dx < r and (r - dx) * (r - dx) + (r - i) * (r - i) > r * r
+            be dx += 1
+        satuKotak(n, dx, i, pw - 2 * dx, 1)
+        satuKotak(n + 1, dx, ph - 1 - i, pw - 2 * dx, 1)
+        be n += 2
+    satuKotak(n, 0, r, pw, ph - 2 * r)
+    callp(dllFn("libXext.so.6", "XShapeCombineRectangles"), dpy, id, jenis, geser, geser, kotak, n + 1, 0, 0)
+
+func bulatkan(id int, pw int, ph int, b int)
+    if id == penuh or pw < 2 * lekuk or ph < 2 * lekuk
+        for jenis in range(2)
+            callp(dllFn("libXext.so.6", "XShapeCombineMask"), dpy, id, jenis, 0, 0, 0, 0)
+        return
+    potong(id, 0, pw + 2 * b, ph + 2 * b, lekuk, 0 - b)
+    potong(id, 1, pw, ph, lekuk - b, 0)
+
 func letak(id int, px int, py int, pw int, ph int)
     if pw < 20
         be pw = 20
     if ph < 20
         be ph = 20
     callp(x11("XMoveResizeWindow"), dpy, id, px, py, pw, ph)
+    be b = tepi
+    if id == penuh
+        be b = 0
+    bulatkan(id, pw, ph, b)
 
 # ---- bar
 func isi(px int, py int, pw int, ph int, c int)
     callp(x11("XSetForeground"), dpy, gc, c)
-    callp(x11("XFillRectangle"), dpy, bar, gc, px, py, pw, ph)
+    callp(x11("XFillRectangle"), dpy, kanvas, gc, px, py, pw, ph)
+
+# kapsul: dua lingkaran dan persegi di tengah
+func pil(px int, py int, pw int, ph int, c int)
+    callp(x11("XSetForeground"), dpy, gc, c)
+    callp(x11("XFillArc"), dpy, kanvas, gc, px, py, ph, ph, 0, 23040)
+    callp(x11("XFillArc"), dpy, kanvas, gc, px + pw - ph, py, ph, ph, 0, 23040)
+    if pw > ph
+        isi(px + idiv(ph, 2), py, pw - ph, ph, c)
+
+func xft(nama string) int
+    return dllFn("libXft.so.2", nama)
+
+func lebarTeks(alamat int, n int) int
+    callp(xft("XftTextExtentsUtf8"), dpy, huruf, alamat, n, ukur)
+    return peek(ukur, 8, "int16")
 
 func tulis(px int, alamat int, n int, c int)
-    callp(x11("XSetForeground"), dpy, gc, c)
-    callp(x11("XDrawString"), dpy, bar, gc, px, 15, alamat, n)
+    poke64(cat, 0, c)
+    poke(cat, 8, "int16", (idiv(c, 65536) % 256) * 257)
+    poke(cat, 10, "int16", (idiv(c, 256) % 256) * 257)
+    poke(cat, 12, "int16", (c % 256) * 257)
+    poke(cat, 14, "int16", 65535)
+    callp(xft("XftDrawStringUtf8"), lukis, cat, huruf, px, 20, alamat, n)
+
+func persenRam() int
+    be fd = sysCall(2, cstr("/proc/meminfo"), 0, 0, 0, 0, 0)
+    if fd < 0
+        return 0
+    be n = sysCall(0, fd, kerja, 200, 0, 0, 0)
+    sysCall(3, fd, 0, 0, 0, 0, 0)
+    if n <= 0
+        return 0
+    poke8(kerja, n, 0)
+    be total = 0
+    be bebas = 0
+    for b in split(fromC(kerja), "\n")
+        be k = split(b)
+        if len(k) >= 2 and k[0] == "MemTotal:"
+            be total = int(k[1])
+        if len(k) >= 2 and k[0] == "MemAvailable:"
+            be bebas = int(k[1])
+    if total == 0
+        return 0
+    return idiv((total - bebas) * 100, total)
+
+# posisi dan lebar kapsul workspace ke-i (yang aktif lebih panjang)
+func pilX(i int) int
+    be px = 14
+    for k in range(i)
+        if k == ws
+            be px += 36
+        else
+            be px += 20
+    return px
 
 func gambarBar()
-    isi(0, 0, lebar, tinggiBar, 1118481)
+    be panjang = lebar - 2 * sela
+    isi(0, 0, panjang, tinggiBar, 1973806)
     for i in range(4)
         be ada = false
         for w in wins
             if w.ws == i
                 be ada = true
-        be latar = 2236962
         if i == ws
-            be latar = 2643575
+            pil(pilX(i), 10, 28, 10, 11845374)
         else if ada
-            be latar = 4473924
-        isi(i * 26 + 2, 2, 24, 18, latar)
-        poke8(kerja, 0, 49 + i)
-        tulis(i * 26 + 11, kerja, 1, 16777215)
-    # judul jendela fokus
+            pil(pilX(i), 10, 12, 10, 10923464)
+        else
+            pil(pilX(i), 10, 12, 10, 4540250)
+    # jam di tengah
+    be t = kerja + 224
+    callp(libc("time"), t)
+    be n = callp(libc("strftime"), teksBuf, 64, fmtJam, callp(libc("localtime"), t))
+    be kiriJam = idiv(panjang - lebarTeks(teksBuf, n), 2)
+    tulis(kiriJam, teksBuf, n, 13489908)
+    # judul jendela fokus, dipotong supaya tidak menabrak jam
     if fokus[ws] != 0
         be pp = kerja + 16
         poke64(pp, 0, 0)
         callp(x11("XFetchName"), dpy, fokus[ws], pp)
         be judul = peek64(pp, 0)
         if judul != 0
-            be n = callp(libc("strlen"), judul)
-            if n > 100
-                be n = 100
-            tulis(116, judul, n, 11184810)
+            be m = callp(libc("strlen"), judul)
+            if m > 100
+                be m = 100
+            loop m > 0 and 120 + lebarTeks(judul, m) > kiriJam - 20
+                be m -= 1
+            tulis(120, judul, m, 10923464)
             callp(x11("XFree"), judul)
-    # jam
-    be t = kerja + 32
-    callp(libc("time"), t)
-    be tm = callp(libc("localtime"), t)
-    be jam = peek(tm, 8, "int")
-    be menit = peek(tm, 4, "int")
-    poke8(kerja, 0, 48 + idiv(jam, 10))
-    poke8(kerja, 1, 48 + jam % 10)
-    poke8(kerja, 2, 58)
-    poke8(kerja, 3, 48 + idiv(menit, 10))
-    poke8(kerja, 4, 48 + menit % 10)
-    tulis(lebar - 40, kerja, 5, 16777215)
+    be r = sx32(callp(libc("snprintf"), teksBuf, 64, fmtRam, persenRam()))
+    tulis(panjang - 16 - lebarTeks(teksBuf, r), teksBuf, r, 10923464)
+    callp(x11("XCopyArea"), dpy, kanvas, bar, gc, 0, 0, panjang, tinggiBar, 0, 0)
 
 # ---- tata letak
 # susun semua jendela: workspace lain digeser ke luar layar, yang tiling dibagi utama + tumpukan
@@ -148,7 +240,9 @@ func susun()
     for w in wins
         if w.ws == ws and not w.floating
             be tiling += 1
-    be isiTinggi = tinggi - tinggiBar
+    be isiLebar = lebar - 2 * sela
+    be isiTinggi = tinggi - atasIsi - sela
+    be separuh = idiv(isiLebar - sela, 2)
     be k = 0
     for w in wins
         if w.ws != ws
@@ -165,14 +259,14 @@ func susun()
                 letak(w.id, w.x, w.y, w.w, w.h)
             else
                 if tiling == 1
-                    letak(w.id, 0, 0, lebar - 2 * tepi, isiTinggi - 2 * tepi)
+                    letak(w.id, sela, atasIsi, isiLebar - 2 * tepi, isiTinggi - 2 * tepi)
                 else if k == 0
-                    letak(w.id, 0, 0, idiv(lebar, 2) - 2 * tepi, isiTinggi - 2 * tepi)
+                    letak(w.id, sela, atasIsi, separuh - 2 * tepi, isiTinggi - 2 * tepi)
                 else
                     be n = tiling - 1
-                    be atas = idiv((k - 1) * isiTinggi, n)
-                    be bawah = idiv(k * isiTinggi, n)
-                    letak(w.id, idiv(lebar, 2), atas, lebar - idiv(lebar, 2) - 2 * tepi, bawah - atas - 2 * tepi)
+                    be atas = idiv((k - 1) * (isiTinggi + sela), n)
+                    be bawah = idiv(k * (isiTinggi + sela), n) - sela
+                    letak(w.id, 2 * sela + separuh, atasIsi + atas, isiLebar - separuh - sela - 2 * tepi, bawah - atas - 2 * tepi)
                 be k += 1
     # floating selalu di atas yang tiling
     for w in wins
@@ -189,12 +283,12 @@ func susun()
 func setFokus(id int)
     be lama = fokus[ws]
     if lama != 0 and lama != id
-        warna(lama, 3355443)
+        warna(lama, 3224132)
     be fokus[ws] = id
     if id == 0
         callp(x11("XSetInputFocus"), dpy, root, 1, 0)
     else
-        warna(id, 5011609)
+        warna(id, 11845374)
         callp(x11("XSetInputFocus"), dpy, id, 1, 0)
         be i = cari(id)
         if i >= 0
@@ -236,12 +330,14 @@ func kelola(id int)
     if gx <= 0
         be gx = idiv(lebar - gw, 2)
     if gy <= 0
-        be gy = idiv(tinggi - tinggiBar - gh, 2)
+        be gy = atasIsi + idiv(tinggi - atasIsi - gh, 2)
+    if gy < atasIsi
+        be gy = atasIsi
     be w = Win(id, ws, dialog, gx, gy, gw, gh)
     add(wins, w)
     callp(x11("XSelectInput"), dpy, id, 4194320)    # masuk-mouse dan perubahan properti
     callp(x11("XSetWindowBorderWidth"), dpy, id, tepi)
-    warna(id, 3355443)
+    warna(id, 3224132)
     be penuh = 0
     susun()
     callp(x11("XMapWindow"), dpy, id)
@@ -387,7 +483,7 @@ func tombolDitekan(kode int, status int)
         if shift
             jadikanUtama()
         else
-            jalankan(env("TERMINAL", "xterm -bg '#111111' -fg '#dddddd'"))
+            jalankan(env("TERMINAL", "xterm -bg '#1e1e2e' -fg '#cdd6f4' -cr '#b4befe' -fa Monospace -fs 11 -b 12"))
     else if kode == kodeTombol(101)
         if shift
             be jalan = false
@@ -431,8 +527,10 @@ func mouseDitekan()
     be tombol = peek(ev, 84, "int")
     if jendela == bar
         be px = peek(ev, 64, "int")
-        if px >= 2 and px < 106
-            pindahWorkspace(idiv(px - 2, 26))
+        for n in range(4)
+            if px >= pilX(n) - 4 and px < pilX(n + 1) - 4
+                pindahWorkspace(n)
+                return
         return
     be i = cari(anak)
     if i < 0 or anak == penuh
@@ -475,10 +573,10 @@ func mouseBergerak()
             be w.x = 40 - w.w
         if w.x > lebar - 40
             be w.x = lebar - 40
-        if w.y < 0
-            be w.y = 0
-        if w.y > tinggi - tinggiBar - 20
-            be w.y = tinggi - tinggiBar - 20
+        if w.y < atasIsi
+            be w.y = atasIsi
+        if w.y > tinggi - 40
+            be w.y = tinggi - 40
     else
         be w.w = awalKw + dx
         be w.h = awalKh + dy
@@ -541,9 +639,9 @@ func pasangWallpaper()
         be img = callp(x11("XCreateImage"), dpy, vis, dalam, 2, 0, data, lebar, tinggi, 32, 0)
         callp(x11("XPutImage"), dpy, peta, pgc, img, 0, 0, 0, 0, lebar, tinggi)
     else
-        # gradasi biru gelap
+        # gradasi gelap ke ungu
         for y in range(tinggi)
-            be c = (18 + idiv(y * 20, tinggi)) * 65536 + (24 + idiv(y * 40, tinggi)) * 256 + 44 + idiv(y * 70, tinggi)
+            be c = (24 + idiv(y * 56, tinggi)) * 65536 + (24 + idiv(y * 32, tinggi)) * 256 + 37 + idiv(y * 70, tinggi)
             callp(x11("XSetForeground"), dpy, pgc, c)
             callp(x11("XFillRectangle"), dpy, peta, pgc, 0, y, lebar, 1)
     callp(x11("XSetWindowBackgroundPixmap"), dpy, root, peta)
@@ -571,7 +669,8 @@ func mulai() bool
         return false
     pasangWallpaper()
     callp(x11("XDefineCursor"), dpy, root, callp(x11("XCreateFontCursor"), dpy, 68))
-    be bar = callp(x11("XCreateSimpleWindow"), dpy, root, 0, tinggi - tinggiBar, lebar, tinggiBar, 0, 0, 1118481)
+    be atasIsi = 2 * sela + tinggiBar
+    be bar = callp(x11("XCreateSimpleWindow"), dpy, root, sela, sela, lebar - 2 * sela, tinggiBar, 0, 0, 1973806)
     be atur = alloc(112)
     poke(atur, 88, "int", 1)           # override_redirect: bar tidak ikut diatur
     callp(x11("XChangeWindowAttributes"), dpy, bar, 512, atur)
@@ -579,6 +678,14 @@ func mulai() bool
     callp(x11("XSelectInput"), dpy, bar, 32772)     # klik dan gambar ulang
     callp(x11("XMapWindow"), dpy, bar)
     be gc = callp(x11("XCreateGC"), dpy, bar, 0, 0)
+    bulatkan(bar, lebar - 2 * sela, tinggiBar, 0)
+    be dalam = sx32(callp(x11("XDefaultDepth"), dpy, scr))
+    be kanvas = callp(x11("XCreatePixmap"), dpy, root, lebar - 2 * sela, tinggiBar, dalam)
+    be huruf = callp(xft("XftFontOpenName"), dpy, scr, cstr("sans:size=10"))
+    be lukis = callp(xft("XftDrawCreate"), dpy, kanvas, callp(x11("XDefaultVisual"), dpy, scr), callp(x11("XDefaultColormap"), dpy, scr))
+    if huruf == 0 or lukis == 0
+        print "nwm: cannot open a font (install a TrueType font)"
+        return false
     ambilTombol()
     # jendela yang sudah ada sebelum nwm jalan
     be r = alloc(32)
@@ -643,6 +750,10 @@ func urus()
                 poke(c, 32, "int", peek(ev, 80, "int"))
                 callp(x11("XConfigureWindow"), dpy, id, peek64(ev, 88), c)
                 free(c)
+                # ukuran berubah atas permintaan jendela sendiri: potong ulang sudutnya
+                if i >= 0
+                    be wf = wins[i]
+                    bulatkan(id, wf.w, wf.h, tepi)
             else
                 susun()
         option 28

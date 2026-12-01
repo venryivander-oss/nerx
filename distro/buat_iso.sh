@@ -23,7 +23,7 @@ P="$KERJA/profil"
 A="$P/airootfs"
 
 # ---- paket tambahan di atas profil resmi Arch
-printf '%s\n' xorg-server xorg-xinit xorg-fonts-misc xterm pcmanfm mesa >> "$P/packages.x86_64"
+printf '%s\n' xorg-server xorg-xinit xorg-fonts-misc xterm pcmanfm mesa ttf-dejavu >>"$P/packages.x86_64"
 
 # ---- desktop, take, mova (mova belum jadi init, baru ikut dibawa), dan compiler Nerx
 install -Dm755 out/nwm "$A/usr/local/bin/nwm"
@@ -38,7 +38,7 @@ printf '#!/bin/sh\nexec /usr/local/lib/nerx/nerx "$@"\n' > "$A/usr/local/bin/ner
 # contoh untuk take apply
 mkdir -p "$A/etc/gemmova"
 printf '# take apply\nbe packages list string\n# add(packages, "firefox")\n' > "$A/etc/gemmova/system.nrx"
-printf 'xterm -bg "#111111" -fg "#dddddd" -e sh -c "echo To install Gemmova, type: gemmova-install; exec zsh" &\nexec nwm\n' > "$A/root/.xinitrc"
+printf 'xterm -bg "#1e1e2e" -fg "#cdd6f4" -cr "#b4befe" -fa Monospace -fs 11 -b 12 -e sh -c "echo To install Gemmova, type: gemmova-install; exec zsh" &\nexec nwm\n' > "$A/root/.xinitrc"
 # masuk otomatis di layar pertama (bawaan profil), lalu langsung ke desktop
 cat >> "$A/root/.zlogin" <<'AKHIR'
 
