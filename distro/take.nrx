@@ -12,6 +12,14 @@
 #     add(packages, "firefox")
 #     add(packages, "git")
 # Yang dihapus hanya paket yang dulu dipasang oleh take apply lalu dikeluarkan dari list.
+# Boleh juga (semuanya opsional):
+#     be services list string
+#     add(services, "sshd.service")          # dinyalakan dengan systemctl enable --now
+#     be hostname = "gemmova-pc"
+#     be timezone = "Asia/Jakarta"
+# Service yang dikeluarkan dari list hanya dimatikan kalau dulu dinyalakan oleh take apply.
+# Hostname dan timezone cuma diganti, tidak dikembalikan kalau barisnya dihapus.
+# Sebelum mengubah apa pun, take apply membuat snapshot (kalau sistemnya btrfs): take rollback membatalkannya.
 # Catatan: file itu DIJALANKAN, jadi jangan pakai file dari orang yang tidak dipercaya.
 
 lib nrx_os
@@ -38,14 +46,30 @@ func teruskan(a list string)
     callp(libc("execvp"), cstr("pacman"), argv)
     gagal("cannot run pacman")
 
-# nama paket Arch: huruf kecil, angka, dan @ . _ + -  (tidak diawali - atau .)
-func namaSah(nama string) bool
-    if nama == "" or startsWith(nama, "-") or startsWith(nama, ".")
+# nama hanya boleh berisi huruf di daftar izin, dan tidak diawali - . atau /
+func sah(nama string, izin string) bool
+    if nama == "" or startsWith(nama, "-") or startsWith(nama, ".") or startsWith(nama, "/") or contains(nama, "..")
         return false
     for h in split(nama, "")
-        if not contains("abcdefghijklmnopqrstuvwxyz0123456789@._+-", h)
+        if not contains(izin, h)
             return false
     return true
+
+# nama paket Arch: huruf kecil, angka, dan @ . _ + -
+func namaSah(nama string) bool
+    return sah(nama, "abcdefghijklmnopqrstuvwxyz0123456789@._+-")
+
+func layananSah(nama string) bool
+    return sah(nama, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._-")
+
+func hostSah(nama string) bool
+    return sah(nama, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+
+func zonaSah(nama string) bool
+    return sah(nama, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_+-")
+
+# nomor baris di pesan Nerx dikurangi isi awal yang kita tambahkan di depan file
+lock GESER = 4
 
 func baris(teks string) list string
     be hasil list string
@@ -63,94 +87,63 @@ func bacaDaftar(file string) list string
         gagal("cannot make a temporary folder")
     be folder = fromC(pola)
     be salinan = folder + "/system.nrx"
-    writeFile(salinan, readFile(file) + "\nfor takeNama_ in packages\n    print \"take-package:\" takeNama_\n")
+    # isi awal supaya services, hostname, dan timezone boleh tidak ditulis (4 baris, lihat GESER)
+    be awal = "be packages list string\nbe services list string\nbe hostname = \"\"\nbe timezone = \"\"\n"
+    be akhir = "\nfor takeNama_ in packages\n    print \"take-package:\" takeNama_\nfor takeNama_ in services\n    print \"take-service:\" takeNama_\nprint \"take-hostname:\" hostname\nprint \"take-timezone:\" timezone\n"
+    writeFile(salinan, awal + readFile(file) + akhir)
     be nerx = keVariabel("TAKE_NERX", "nerx")
     be keluar = shText("'" + nerx + "' run '" + salinan + "' 2>&1; echo take-exit:$?")
     deleteFile(salinan)
     rmdir(folder)
+    # tiap baris: "package:nama", "service:nama", "hostname:nama", "timezone:nama"
     be hasil list string
     be beres = false
     be pesan = ""
     for b in baris(keluar)
-        if startsWith(b, "take-package:")
-            be nama = trim(split(b, "take-package:")[1])
-            if not namaSah(nama)
-                gagal("not a package name: " + nama)
-            if not contains(hasil, nama)
-                add(hasil, nama)
+        if startsWith(b, "take-package:") or startsWith(b, "take-service:") or startsWith(b, "take-hostname:") or startsWith(b, "take-timezone:")
+            be jenis = substr(b, 5, indexOf(b, ":") - 5)
+            be nilai = trim(substr(b, indexOf(b, ":") + 1))
+            if jenis == "package" and not namaSah(nilai)
+                gagal("not a package name: " + nilai)
+            if jenis == "service" and not layananSah(nilai)
+                gagal("not a service name: " + nilai)
+            if jenis == "hostname" and nilai != "" and not hostSah(nilai)
+                gagal("not a hostname: " + nilai)
+            if jenis == "timezone" and nilai != "" and not zonaSah(nilai)
+                gagal("not a timezone: " + nilai)
+            if nilai != "" and not contains(hasil, jenis + ":" + nilai)
+                add(hasil, jenis + ":" + nilai)
         else if b == "take-exit:0"
             be beres = true
         else if not startsWith(b, "take-exit:")
-            be pesan += b + "\n"
+            be pesan += geserBaris(b, salinan) + "\n"
     if not beres
         print replace(trim(pesan), salinan, file)
         gagal(file + " has an error, nothing was changed")
     return hasil
 
-func apply(file string)
-    be mau = bacaDaftar(file)
-    be folder = keVariabel("TAKE_STATE", "/var/lib/take")
-    if shCode("mkdir -p '" + folder + "' 2>/dev/null && test -w '" + folder + "'") != 0
-        gagal("cannot write to " + folder + ", try: sudo take apply")
-    be berkas = folder + "/applied"
-    be dulu list string
-    if fileExists(berkas)
-        be dulu = baris(readFile(berkas))
-    if shCode("pacman -Qq >/dev/null") != 0
-        gagal("pacman -Qq failed, nothing was changed")
-    be ada = baris(shText("pacman -Qq"))
+func geserBaris(b string, salinan string) string
+    be kunci = salinan + ":"
+    be i = indexOf(b, kunci)
+    if i < 0
+        return b
+    be mulai = i + len(kunci)
+    be angka = ""
+    for h in split(substr(b, mulai), "")
+        if not contains("0123456789", h)
+            break
+        be angka += h
+    if angka == ""
+        return b
+    return substr(b, 0, mulai) + str(int(angka) - GESER) + substr(b, mulai + len(angka))
 
-    be tambah list string
-    for p in mau
-        if not contains(ada, p)
-            add(tambah, p)
-    be hapus list string
-    for p in dulu
-        if not contains(mau, p) and contains(ada, p) and namaSah(p)
-            add(hapus, p)
-
-    if len(tambah) == 0 and len(hapus) == 0
-        print "take: already up to date"
-    else
-        for p in tambah
-            print "  + " p
-        for p in hapus
-            print "  - " p
-        be jawab = askLine("apply these changes? [y/N] ")
-        if trim(jawab) != "y" and trim(jawab) != "Y"
-            gagal("cancelled, nothing was changed")
-
-    # yang dicatat hanya paket yang dipasang oleh take sendiri
-    be milik list string
-    for p in dulu
-        if contains(mau, p)
-            add(milik, p)
-
-    if len(tambah) > 0
-        be daftar = ""
-        for p in tambah
-            be daftar += " " + p
-        if shCode("pacman -S --needed --noconfirm --" + daftar) != 0
-            gagal("pacman could not install, nothing was removed")
-        for p in tambah
-            if not contains(milik, p)
-                add(milik, p)
-    be sisaHapus = ""
-    for p in hapus
-        be sisaHapus += " " + p
-    be bisaHapus = true
-    if sisaHapus != "" and shCode("pacman -R --noconfirm --" + sisaHapus) != 0
-        be bisaHapus = false
-    if not bisaHapus
-        for p in hapus
-            add(milik, p)              # masih terpasang, coba lagi lain kali
-
-    be teks = ""
-    for p in milik
-        be teks += p + "\n"
-    writeFile(berkas, teks)
-    if not bisaHapus
-        gagal("pacman could not remove some packages")
+# nilai-nilai satu jenis dari hasil bacaDaftar
+func ambil(semua list string, jenis string) list string
+    be hasil list string
+    for s in semua
+        if startsWith(s, jenis + ":")
+            add(hasil, substr(s, len(jenis) + 1))
+    return hasil
 
 # ---- snapshot dan rollback
 lock ATAS = "/run/gemmova-top"             # tingkat teratas btrfs dipasang di sini
@@ -181,6 +174,8 @@ func semuaSnapshot() list string
     return baris(shText("ls -1 " + ATAS + "/snapshots | sort"))
 
 func buatSnapshot()
+    if getenv("TAKE_NOSNAP") != ""
+        return                             # take apply sudah membuatnya
     harusRoot()
     if not bisaSnapshot()
         print "take: no snapshots on this system (root is not btrfs @)"
@@ -276,6 +271,158 @@ func rollback(minta string)
     if kernel != 0
         gagal("system rolled back but the old kernel could not be copied to /boot")
     print "Done. Reboot now, anything written before the reboot is lost."
+
+# ---- apply
+
+func satu(semua list string, jenis string) string
+    for v in ambil(semua, jenis)
+        return v
+    return ""
+
+func gabung(daftar list string) string
+    be hasil = ""
+    for p in daftar
+        be hasil += " " + p
+    return hasil
+
+func simpanDaftar(berkas string, daftar list string)
+    be teks = ""
+    for p in daftar
+        be teks += p + "\n"
+    writeFile(berkas, teks)
+
+func apply(file string)
+    be semua = bacaDaftar(file)
+    be mau = ambil(semua, "package")
+    be mauLayanan = ambil(semua, "service")
+    be mauHost = satu(semua, "hostname")
+    be mauZona = satu(semua, "timezone")
+    be folder = keVariabel("TAKE_STATE", "/var/lib/take")
+    if shCode("mkdir -p '" + folder + "' 2>/dev/null && test -w '" + folder + "'") != 0
+        gagal("cannot write to " + folder + ", try: sudo take apply")
+    be berkas = folder + "/applied"
+    be berkasLayanan = folder + "/services"
+    be dulu list string
+    if fileExists(berkas)
+        be dulu = baris(readFile(berkas))
+    be duluLayanan list string
+    if fileExists(berkasLayanan)
+        be duluLayanan = baris(readFile(berkasLayanan))
+    if shCode("pacman -Qq >/dev/null") != 0
+        gagal("pacman -Qq failed, nothing was changed")
+    be ada = baris(shText("pacman -Qq"))
+
+    be tambah list string
+    for p in mau
+        if not contains(ada, p)
+            add(tambah, p)
+    be hapus list string
+    for p in dulu
+        if not contains(mau, p) and contains(ada, p) and namaSah(p)
+            add(hapus, p)
+
+    # service: hanya yang belum nyala dinyalakan, dan hanya yang dulu dinyalakan take yang dimatikan
+    be nyalakan list string
+    for u in mauLayanan
+        if shCode("systemctl is-enabled '" + u + "' >/dev/null 2>&1") != 0
+            add(nyalakan, u)
+    be matikan list string
+    for u in duluLayanan
+        if not contains(mauLayanan, u) and layananSah(u) and shCode("systemctl is-enabled '" + u + "' >/dev/null 2>&1") == 0
+            add(matikan, u)
+
+    be etc = keVariabel("TAKE_ETC", "/etc")
+    be hostKini = ""
+    if fileExists(etc + "/hostname")
+        be hostKini = trim(readFile(etc + "/hostname"))
+    be zonaKini = ""
+    be tautan = trim(shText("readlink '" + etc + "/localtime' 2>/dev/null"))
+    if indexOf(tautan, "zoneinfo/") >= 0
+        be zonaKini = substr(tautan, indexOf(tautan, "zoneinfo/") + 9)
+    be gantiHost = mauHost != "" and mauHost != hostKini
+    be gantiZona = mauZona != "" and mauZona != zonaKini
+    be zonaDir = keVariabel("TAKE_ZONEINFO", "/usr/share/zoneinfo")
+    if gantiZona and not fileExists(zonaDir + "/" + mauZona)
+        gagal("no such timezone: " + mauZona + ", nothing was changed")
+
+    if len(tambah) == 0 and len(hapus) == 0 and len(nyalakan) == 0 and len(matikan) == 0 and not gantiHost and not gantiZona
+        print "take: already up to date"
+    else
+        for p in tambah
+            print "  + " p
+        for p in hapus
+            print "  - " p
+        for u in nyalakan
+            print "  + service " u
+        for u in matikan
+            print "  - service " u
+        if gantiHost
+            print "  hostname " hostKini " -> " mauHost
+        if gantiZona
+            print "  timezone " zonaKini " -> " mauZona
+        be jawab = askLine("apply these changes? [y/N] ")
+        if trim(jawab) != "y" and trim(jawab) != "Y"
+            gagal("cancelled, nothing was changed")
+
+    # yang dicatat hanya paket dan service yang dipasang atau dinyalakan oleh take sendiri
+    be milik list string
+    for p in dulu
+        if contains(mau, p)
+            add(milik, p)
+    be milikLayanan list string
+    for u in duluLayanan
+        if contains(mauLayanan, u)
+            add(milikLayanan, u)
+
+    # snapshot dulu, jadi apa pun yang diubah di bawah ini bisa dibatalkan dengan take rollback
+    # (pacman diberi tahu supaya hook-nya tidak membuat snapshot kedua)
+    be awalan = ""
+    if len(tambah) + len(hapus) + len(nyalakan) + len(matikan) > 0 or gantiHost or gantiZona
+        if bisaSnapshot()
+            buatSnapshot()
+            be awalan = "TAKE_NOSNAP=1 "
+
+    if len(tambah) > 0
+        if shCode(awalan + "pacman -S --needed --noconfirm --" + gabung(tambah)) != 0
+            gagal("pacman could not install, nothing was removed")
+        for p in tambah
+            if not contains(milik, p)
+                add(milik, p)
+    be bisaHapus = true
+    if len(hapus) > 0 and shCode(awalan + "pacman -R --noconfirm --" + gabung(hapus)) != 0
+        be bisaHapus = false
+    if not bisaHapus
+        for p in hapus
+            add(milik, p)              # masih terpasang, coba lagi lain kali
+
+    be gagalLain = false
+    for u in nyalakan
+        if shCode("systemctl enable --now '" + u + "' >/dev/null") == 0
+            add(milikLayanan, u)
+        else
+            print "take: cannot enable " u
+            be gagalLain = true
+    for u in matikan
+        if shCode("systemctl disable --now '" + u + "' >/dev/null") != 0
+            print "take: cannot disable " u
+            add(milikLayanan, u)       # masih nyala, coba lagi lain kali
+            be gagalLain = true
+    if gantiHost
+        writeFile(etc + "/hostname", mauHost + "\n")
+        if shCode("hostname '" + mauHost + "'") != 0
+            print "take: cannot set the hostname"
+            be gagalLain = true
+    if gantiZona
+        if shCode("ln -sf '" + zonaDir + "/" + mauZona + "' '" + etc + "/localtime'") != 0
+            print "take: cannot set the timezone"
+            be gagalLain = true
+
+    simpanDaftar(berkas, milik)
+    simpanDaftar(berkasLayanan, milikLayanan)
+    if not bisaHapus
+        gagal("pacman could not remove some packages")
+    if gagalLain
+        gagal("some changes could not be applied")
 
 be a = args()
 if len(a) == 1 and a[0] == "snapshot"

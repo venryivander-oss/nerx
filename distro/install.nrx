@@ -157,6 +157,8 @@ jalan("sed -i 's/subvolid=[0-9]*,//' /mnt/etc/fstab")
 jalan("mkdir -p /mnt/etc/pacman.d/hooks")
 tulis("/etc/pacman.d/hooks/00-gemmova-snapshot.hook", "[Trigger]\nOperation = Install\nOperation = Upgrade\nOperation = Remove\nType = Package\nTarget = *\n\n[Action]\nDescription = Saving a Gemmova snapshot...\nWhen = PreTransaction\nExec = /usr/local/bin/take snapshot\nAbortOnFail\n")
 tulis("/etc/mkinitcpio.d/linux.preset", "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default')\ndefault_image=\"/boot/initramfs-linux.img\"\n")
+# initramfs ringan: hook udev (busybox) menggantikan systemd bawaan Arch, tanpa fsck (btrfs tidak butuh)
+tulis("/etc/mkinitcpio.conf.d/gemmova.conf", "HOOKS=(base udev autodetect microcode modconf kms keyboard block filesystems)\n")
 jalan("arch-chroot /mnt mkinitcpio -P >/tmp/mkinitcpio.log 2>&1")
 jalan("arch-chroot /mnt sh -c 'pacman-key --init && pacman-key --populate archlinux' >/tmp/keyring.log 2>&1")
 

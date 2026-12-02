@@ -1,18 +1,23 @@
 #!/bin/sh
 # Gemmova dengan mova sebagai init: pekerjaan yang biasanya dilakukan systemd saat nyala.
+# Waktu tiap tahap (detik sejak kernel mulai) dicatat di /run/mova/boot.log.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+t() { read -r u _ < /proc/uptime; echo "$u $1" >> /run/mova/boot.log; }
+t boot-start
 mount -o remount,rw /
 mountpoint -q /dev/shm || { mkdir -p /dev/shm; mount -t tmpfs -o mode=1777,nosuid,nodev shm /dev/shm; }
 mountpoint -q /tmp || mount -t tmpfs -o mode=1777,nosuid,nodev tmp /tmp
 mountpoint -q /sys/fs/cgroup || mount -t cgroup2 cgroup2 /sys/fs/cgroup
 cat /etc/hostname > /proc/sys/kernel/hostname
+t mounts
 
-# perangkat (keyboard, mouse, GPU, disk, kartu jaringan)
+# perangkat (keyboard, mouse, GPU, disk, kartu jaringan): udev mulai bekerja di latar belakang
 /usr/lib/systemd/systemd-udevd --daemon
 udevadm trigger --action=add --type=subsystems
 udevadm trigger --action=add --type=devices
-udevadm settle --timeout=10
+t udev-trigger
 
+# selama udev bekerja, kerjakan yang tidak bergantung padanya
 mount -a
 /usr/lib/systemd/systemd-modules-load
 /usr/lib/systemd/systemd-sysctl
@@ -28,4 +33,14 @@ mkdir -p /run/systemd/resolve
 printf 'allowed_users=console\nneeds_root_rights=yes\n' > /run/xwrapper
 [ -e /etc/X11/Xwrapper.config ] || : > /etc/X11/Xwrapper.config
 mount --bind /run/xwrapper /etc/X11/Xwrapper.config
+t misc
+
+# desktop butuh kartu grafis: cukup tunggu sampai muncul (atau antrean udev kosong, kalau memang tidak ada),
+# sisanya diberesin udev sambil desktop jalan; perangkat input baru masuk lewat hotplug
+i=0
+while [ ! -e /dev/dri/card0 ] && ! udevadm settle --timeout=0 2>/dev/null && [ "$i" -lt 100 ]; do
+    sleep 0.05
+    i=$((i + 1))
+done
+t gpu-ready
 exit 0
