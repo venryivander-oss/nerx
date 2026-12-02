@@ -29,8 +29,9 @@ ip link set lo up
 mkdir -p /run/systemd/resolve
 : > /run/systemd/resolve/stub-resolv.conf
 
-# tanpa logind, server X harus jalan sebagai root. Hanya berlaku untuk boot ini (bind mount).
-printf 'allowed_users=console\nneeds_root_rights=yes\n' > /run/xwrapper
+# tanpa logind, server X harus jalan sebagai root, dan boleh dijalankan service mova (bukan sesi login).
+# Hanya berlaku untuk boot ini (bind mount).
+printf 'allowed_users=anybody\nneeds_root_rights=yes\n' > /run/xwrapper
 [ -e /etc/X11/Xwrapper.config ] || : > /etc/X11/Xwrapper.config
 mount --bind /run/xwrapper /etc/X11/Xwrapper.config
 t misc

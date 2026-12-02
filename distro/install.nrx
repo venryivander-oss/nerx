@@ -178,10 +178,11 @@ if otomatis
     tulis("/etc/systemd/system/getty@tty1.service.d/autologin.conf", "[Service]\nExecStart=\nExecStart=-/sbin/agetty -o '-p -f -- \\\\u' --noclear --autologin " + nama + " %I $TERM\n")
 
 # mova sebagai init (percobaan): layar pertama dan izin jalan untuk skripnya
-be masuk = "agetty --noclear tty1 linux"
+# autologin: desktop langsung dari mova (tanpa agetty, login, zsh); kalau tidak, layar login biasa
 if otomatis
-    be masuk = "agetty --autologin " + nama + " --noclear tty1 linux"
-tulis("/etc/mova/services/tty1", "#!/bin/sh\nexec " + masuk + "\n")
+    tulis("/etc/mova/services/desktop", "#!/bin/sh\ncd /home/" + nama + "\nexec runuser -u " + nama + " -- env HOME=/home/" + nama + " USER=" + nama + " LOGNAME=" + nama + " startx -- vt1\n")
+else
+    tulis("/etc/mova/services/tty1", "#!/bin/sh\nexec agetty --noclear tty1 linux\n")
 jalan("chmod 755 /mnt/etc/mova/boot /mnt/etc/mova/shutdown /mnt/etc/mova/services/*")
 
 print "[5/5] installing the boot loader"
