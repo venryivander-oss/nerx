@@ -24,6 +24,19 @@ A="$P/airootfs"
 
 # ---- paket tambahan di atas profil resmi Arch
 printf '%s\n' xorg-server xorg-xinit xorg-fonts-misc xterm pcmanfm mesa ttf-dejavu >>"$P/packages.x86_64"
+# driver NVIDIA resmi (modul terbuka: GeForce GTX 16xx / RTX ke atas). Paket ini mem-blacklist nouveau.
+printf '%s\n' nvidia-open nvidia-utils >>"$P/packages.x86_64"
+
+# ---- bawaan Arch buat rescue / pasang manual yang tidak dipakai Gemmova (bisa dipasang lagi lewat take)
+for p in vim grub modemmanager usb_modeswitch wvdial nmap sequoia-sq openpgp-card-tools archinstall \
+    cloud-init clonezilla partclone partimage fsarchiver mc lynx irssi lftp tcpdump darkhttpd bind bcachefs-tools; do
+    sed -i "/^$p\$/d" "$P/packages.x86_64"
+done
+rm -rf "$A/etc/systemd/system/cloud-init.target.wants" "$A/etc/systemd/system/multi-user.target.wants/ModemManager.service" \
+    "$A/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service"
+# panduan pasang Arch (butuh lynx) dan pesan sambutan yang menyebutnya
+rm -f "$A/usr/local/bin/Installation_guide" "$A/etc/motd"
+sed -i '/Installation_guide/d' "$P/profiledef.sh"
 
 # ---- desktop, take, mova (mova belum jadi init, baru ikut dibawa), dan compiler Nerx
 install -Dm755 out/nwm "$A/usr/local/bin/nwm"
