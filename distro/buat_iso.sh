@@ -64,6 +64,9 @@ ln -sf ../pacman-init.timer "$A/etc/systemd/system/timers.target.wants/pacman-in
 echo gemmova > "$A/etc/hostname"
 sed -i 's/^iso_name=.*/iso_name="gemmova"/; s/^iso_label=.*/iso_label="GEMMOVA_$(date +%Y%m)"/; s/^iso_publisher=.*/iso_publisher="Gemmova"/; s/^iso_application=.*/iso_application="Gemmova Live"/' "$P/profiledef.sh"
 sed -i '/^file_permissions=(/a\  ["/usr/local/bin/nwm"]="0:0:755"\n  ["/usr/local/bin/take"]="0:0:755"\n  ["/usr/local/bin/mova"]="0:0:755"\n  ["/usr/local/bin/gemmova-install"]="0:0:755"\n  ["/usr/local/bin/nerx"]="0:0:755"\n  ["/usr/local/lib/nerx/nerx"]="0:0:755"' "$P/profiledef.sh"
+# initramfs live: zstd (bawaan archiso xz -9e, ISO sedikit lebih kecil tapi buka-nya ~1,9 dtk di PC asli)
+C="$A/etc/mkinitcpio.conf.d/archiso.conf"
+[ -f "$C" ] && sed -i 's/^COMPRESSION=.*/COMPRESSION="zstd"/; /^COMPRESSION_OPTIONS=/d' "$C"
 for f in "$P"/grub/*.cfg "$P"/efiboot/loader/entries/*.conf "$P"/syslinux/*.cfg; do
     [ -f "$f" ] && sed -i 's/Arch Linux install medium/Gemmova/g' "$f"
 done

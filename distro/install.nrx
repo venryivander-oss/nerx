@@ -1,4 +1,7 @@
-# gemmova-install: pasang Gemmova dari ISO live ke satu disk (disknya DIHAPUS seluruhnya).
+# gemmova-install: pasang Gemmova dari ISO live ke satu disk. Dua cara:
+#   - pilih sendiri: partisi diatur di cfdisk, lalu dipilih mana boot (EFI) dan mana sistem;
+#     partisi lain tidak disentuh
+#   - hapus: seluruh isi disk dihapus
 #   nerx build distro/install.nrx -o distro/out/gemmova-install
 # Tidak butuh internet: isi sistem live disalin ke disk. Hanya untuk komputer UEFI.
 
@@ -56,6 +59,29 @@ func pilihDisk() string
         berhenti("that is not in the list, nothing was changed")
     return disk
 
+func isiPartisi(bagian string) string
+    return trim(shText("blkid -p -s TYPE -o value " + bagian + " 2>/dev/null"))
+
+func partisiEfi(bagian string) bool
+    return trim(shText("lsblk -dnro PARTTYPE " + bagian)) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+
+# partisi-partisi di disk (tanpa disknya sendiri)
+func daftarPartisi(target string) list string
+    be daftar list string
+    for bar in split(shText("lsblk -nrpo NAME,TYPE " + target), "\n")
+        be kol = split(bar)
+        if len(kol) >= 2 and kol[1] == "part"
+            add(daftar, kol[0])
+    return daftar
+
+# ruang bebas di partisi EFI (byte), dibaca tanpa menulis apa pun; 0 kalau tidak bisa dibaca
+func bebasEsp(esp string) int
+    if shCode("mkdir -p /run/esp-cek && mount -o ro " + esp + " /run/esp-cek") != 0
+        return 0
+    be sisaRuang = int(trim(shText("df -B1 --output=avail /run/esp-cek | tail -1")))
+    shCode("umount /run/esp-cek")
+    return sisaRuang
+
 func partisi(disk string, nomor string) string
     be huruf = split(disk, "")
     if contains("0123456789", huruf[len(huruf) - 1])
@@ -88,10 +114,74 @@ if shCode("test -d /sys/firmware/efi") != 0
 print "Gemmova installer"
 print ""
 be disk = pilihDisk()
+be esp = partisi(disk, "1")
+be akar = partisi(disk, "2")
+be formatEsp = true
+be sisip = false
 print ""
-print "EVERYTHING on " disk " will be erased."
-if tanya("Type erase to continue: ") != "erase"
-    berhenti("cancelled, nothing was changed")
+print "  1) choose the partitions yourself (opens cfdisk, other partitions are kept)"
+print "  2) erase the whole disk"
+be pilihan = tanya("Choose 1 or 2: ")
+if pilihan == "1"
+    be sisip = true
+else if pilihan != "2"
+    berhenti("choose 1 or 2, nothing was changed")
+print ""
+if sisip
+    print "cfdisk opens next. Gemmova needs two partitions:"
+    print "  boot:   type \"EFI System\". Use the one you already have, or make a new one of 500M."
+    print "  system: type \"Linux filesystem\", 10 GB or more."
+    print "Make them in \"Free space\", then choose Write, then Quit."
+    print "Write changes the disk right away: do not delete or resize partitions you want to keep."
+    tanya("Press Enter to open cfdisk ")
+    jalan("cfdisk " + disk)
+    jalan("partprobe " + disk + " && udevadm settle")
+    be bagian = daftarPartisi(disk)
+    print ""
+    print "Partitions on " disk ":"
+    shCode("lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTTYPENAME " + disk)
+    print ""
+    be esp = tanya("Boot (EFI) partition, for example " + partisi(disk, "1") + ": ")
+    if not contains(bagian, esp)
+        berhenti("that is not a partition on " + disk + ", nothing was formatted")
+    if not partisiEfi(esp)
+        berhenti(esp + " does not have the type \"EFI System\", nothing was formatted")
+    # partisi EFI yang sudah berisi tidak pernah diformat
+    be isiEsp = isiPartisi(esp)
+    if isiEsp == "vfat"
+        be formatEsp = false
+        if bebasEsp(esp) < 64000000
+            berhenti(esp + " has less than 64 MB free, make a new 500M EFI partition instead; nothing was formatted")
+    else if isiEsp != ""
+        berhenti(esp + " holds " + isiEsp + " data, nothing was formatted")
+    be akar = tanya("System partition: ")
+    if not contains(bagian, akar) or akar == esp or partisiEfi(akar)
+        berhenti("choose another partition on " + disk + " for the system, nothing was formatted")
+    be isiAkar = isiPartisi(akar)
+    if isiAkar == "ntfs" or isiAkar == "BitLocker" or isiAkar == "exfat"
+        berhenti(akar + " holds " + isiAkar + " data (Windows or your files), nothing was formatted")
+    if int(trim(shText("lsblk -dnbo SIZE " + akar))) < 10000000000
+        berhenti(akar + " is smaller than 10 GB, nothing was formatted")
+    print ""
+    if isiAkar == ""
+        print "  " akar "  will be formatted for the system"
+    else
+        print "  " akar "  will be formatted for the system. Its " isiAkar " data will be LOST."
+    if formatEsp
+        print "  " esp "  is empty and will be formatted as the boot partition."
+        print "  Systems that boot from another EFI partition (Windows) will not be in Gemmova's menu;"
+        print "  start them from the boot menu key of this PC."
+    else
+        print "  " esp "  keeps its files; Gemmova files are added to it"
+    if tanya("Type install to continue: ") != "install"
+        berhenti("cancelled, nothing was formatted")
+else
+    print "Partitions on " disk " now:"
+    shCode("lsblk -o NAME,SIZE,FSTYPE,LABEL " + disk)
+    print ""
+    print "EVERYTHING on " disk " will be erased."
+    if tanya("Type erase to continue: ") != "erase"
+        berhenti("cancelled, nothing was changed")
 
 be nama = tanya("User name: ")
 if not namaSah(nama)
@@ -108,16 +198,19 @@ if zona == ""
 if contains(zona, "'") or contains(zona, "..") or not fileExists("/usr/share/zoneinfo/" + zona)
     berhenti("unknown timezone, nothing was changed")
 
-be esp = partisi(disk, "1")
-be akar = partisi(disk, "2")
-
-print "[1/5] partitioning " disk
-jalan("wipefs -af " + disk + " >/dev/null")
-jalan("sgdisk --zap-all " + disk + " >/dev/null")
-jalan("sgdisk -n1:0:+512M -t1:ef00 -n2:0:0 -t2:8300 " + disk + " >/dev/null")
-jalan("partprobe " + disk + " && udevadm settle")
-jalan("mkfs.fat -F32 " + esp + " >/dev/null")
-jalan("mkfs.btrfs -qf " + akar)
+print "[1/5] preparing " disk
+if sisip
+    # hanya partisi yang dipilih yang diformat; partisi EFI hanya kalau masih kosong
+    if formatEsp
+        jalan("mkfs.fat -F32 " + esp + " >/dev/null")
+    jalan("mkfs.btrfs -qf " + akar)
+else
+    jalan("wipefs -af " + disk + " >/dev/null")
+    jalan("sgdisk --zap-all " + disk + " >/dev/null")
+    jalan("sgdisk -n1:0:+512M -t1:ef00 -n2:0:0 -t2:8300 " + disk + " >/dev/null")
+    jalan("partprobe " + disk + " && udevadm settle")
+    jalan("mkfs.fat -F32 " + esp + " >/dev/null")
+    jalan("mkfs.btrfs -qf " + akar)
 # @ = sistem (ikut snapshot), @home = file pribadi (tidak pernah ikut rollback)
 jalan("udevadm settle")
 # -t btrfs: tanpa itu mount bisa memakai jenis lama yang masih diingat
@@ -186,13 +279,31 @@ else
 jalan("chmod 755 /mnt/etc/mova/boot /mnt/etc/mova/shutdown /mnt/etc/mova/services/*")
 
 print "[5/5] installing the boot loader"
-jalan("arch-chroot /mnt bootctl install >/tmp/bootctl.log 2>&1")
-tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 0\n")
+if sisip
+    # partisi EFI bisa milik sistem lain: jangan bootctl install (menyentuh EFI/BOOT), cukup salin loader ke
+    # folder sendiri dan tambah entri di menu firmware. loader.conf yang sudah ada tidak ditimpa.
+    jalan("mkdir -p /mnt/boot/EFI/Gemmova /mnt/boot/loader/entries")
+    jalan("cp /mnt/usr/lib/systemd/boot/efi/systemd-bootx64.efi /mnt/boot/EFI/Gemmova/systemd-bootx64.efi")
+    if not fileExists("/mnt/boot/loader/loader.conf")
+        tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 4\n")
+else
+    jalan("arch-chroot /mnt bootctl install >/tmp/bootctl.log 2>&1")
+    tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 0\n")
 be uuid = trim(shText("blkid -s UUID -o value " + akar))
 tulis("/boot/loader/entries/gemmova.conf", "title Gemmova\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet\n")
 # tidak jadi bawaan: dipilih sekali dengan  sudo bootctl set-oneshot gemmova-mova.conf
 tulis("/boot/loader/entries/gemmova-mova.conf", "title Gemmova (mova, experimental)\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet init=/usr/local/bin/mova\n")
 
+be tanpaMenu = false
+if sisip
+    be espNo = trim(shText("lsblk -nro PARTN " + esp))
+    if shCode("efibootmgr -c -d " + disk + " -p " + espNo + " -L Gemmova -l /EFI/Gemmova/systemd-bootx64.efi >/tmp/efibootmgr.log 2>&1") != 0
+        be tanpaMenu = true
+
 jalan("sync && umount -R /mnt")
 print ""
-print "Done. Remove the ISO and type: reboot"
+if tanpaMenu
+    print "Gemmova is installed, but it could not be added to the firmware boot menu (see /tmp/efibootmgr.log)."
+    print "Add a boot entry for EFI/Gemmova/systemd-bootx64.efi on " esp " from the firmware setup."
+else
+    print "Done. Remove the ISO and type: reboot"
