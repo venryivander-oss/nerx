@@ -1,0 +1,671 @@
+# ezsh: shell Gemmova, ditulis pakai Nerx (tahap 1).
+#   nerx build distro/ezsh.nrx -o distro/out/ezsh
+#   ezsh                 shell interaktif (kalau stdin bukan terminal: baca perintah dari stdin, tanpa prompt)
+#   ezsh -c 'perintah'   jalankan satu baris
+#   ezsh berkas          jalankan isi berkas, satu perintah per baris
+# Bisa: program + argumen, kutip '..' ".." dan \, $VAR ${VAR} $?, ~, | pipe, < > >> 2> 2>&1,
+#       ; && ||, VAR=nilai (sekali jalan atau menetap), komentar #.
+#       Bawaan: cd exit export unset pwd echo help.
+# Belum (tahap berikutnya): edit baris dan history, wildcard (*), job control (& fg bg), if/for/fungsi, alias.
+# Semua variabel ikut diekspor ke program yang dijalankan. $VAR yang berisi spasi tidak dipecah (seperti zsh).
+# Skrip sistem tetap pakai /bin/sh; ezsh bukan pengganti sh.
+
+lib nrx_os
+lib nrx_crudfile
+
+be vars map string                     # variabel (semuanya diekspor)
+be status = 0                          # kode keluar perintah terakhir ($?)
+be galat = ""                          # pesan salah ketik dari token()
+be lanjut = 0                          # posisi sesudah $VAR yang baru dibaca (perluas)
+be tmp = alloc(8)
+be st = alloc(8)
+be bufc = alloc(8)
+be eof = false
+be SEP = chr(1)                        # pemisah isi satu tahap
+be SEP2 = chr(2)                       # pemisah tahap dalam satu pipeline
+be SEP3 = chr(3)                       # pemisah penetapan variabel
+be TOMB = chr(4)                       # penanda variabel yang di-unset
+be MARK = chr(5)                       # mengapit nama variabel di dalam kata: dibuka saat perintahnya jalan
+
+func libc(nama string) int
+    return dllFn("libc.so.6", nama)
+
+# fungsi C yang mengembalikan int 32 bit: -1 harus tetap -1
+func s32(v int) int
+    poke64(tmp, 0, v)
+    return peek(tmp, 0, "int")
+
+# pesan galat ke stderr
+func kesalahan(pesan string)
+    be teks = "ezsh: " + pesan + "\n"
+    sysCall(1, 2, cstr(teks), len(teks), 0, 0, 0)
+
+# ---- variabel
+func ambilVar(nama string) string
+    if contains(vars, nama)
+        if vars[nama] != TOMB
+            return vars[nama]
+    return ""
+
+func hurufVar(c int, awal bool) bool
+    if (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+        return true
+    if not awal and c >= 48 and c <= 57
+        return true
+    return false
+
+# "NAMA=nilai" dengan NAMA yang sah
+func adaAssign(w string) bool
+    be p = indexOf(w, "=")
+    if p <= 0
+        return false
+    for i in range(p)
+        if not hurufVar(ord(w, i), i == 0)
+            return false
+    return true
+
+func tetapkan(blok string)
+    for a in split(blok, SEP3)
+        if a != ""
+            be p = indexOf(a, "=")
+            be vars[substr(a, 0, p)] = slice(a, p + 1)
+
+# variabel dibuka tepat sebelum perintahnya jalan (bukan saat baris dibaca), supaya `X=5; echo $X` dan
+# `false; echo $?` benar. Saat dibaca, $NAMA hanya ditandai: MARK nama MARK.
+func isiKata(teks string) string
+    be hasil = ""
+    be sisa = teks
+    loop true
+        be p = indexOf(sisa, MARK)
+        if p < 0
+            return hasil + sisa
+        be rest = slice(sisa, p + 1)
+        be q = indexOf(rest, MARK)
+        if q < 0
+            return hasil + sisa
+        be nama = substr(rest, 0, q)
+        be nilai = ""
+        if nama == "?"
+            be nilai = str(status)
+        else
+            be nilai = ambilVar(nama)
+        be hasil += substr(sisa, 0, p) + nilai
+        be sisa = slice(rest, q + 1)
+    return hasil
+
+# ---- membaca baris perintah jadi token: "w"+("q" kalau ada kutip, "u" kalau tidak)+kata, atau "o"+operator
+# baris[i] adalah $: kembalikan penanda variabelnya, `lanjut` = posisi sesudahnya
+func perluas(baris string, i int) string
+    be n = len(baris)
+    if i + 1 >= n
+        be lanjut = i + 1
+        return "$"
+    be c = ord(baris, i + 1)
+    if c == 63
+        be lanjut = i + 2
+        return MARK + "?" + MARK
+    if c == 123
+        be j = i + 2
+        be nama = ""
+        loop j < n and ord(baris, j) != 125
+            be nama += chr(ord(baris, j))
+            be j += 1
+        if j >= n
+            be galat = "missing } after ${"
+            be lanjut = n
+            return ""
+        be lanjut = j + 1
+        return MARK + nama + MARK
+    if hurufVar(c, true)
+        be j = i + 1
+        be nama = ""
+        loop j < n and hurufVar(ord(baris, j), false)
+            be nama += chr(ord(baris, j))
+            be j += 1
+        be lanjut = j
+        return MARK + nama + MARK
+    be lanjut = i + 1
+    return "$"
+
+func bendera(kutip bool) string
+    if kutip
+        return "q"
+    return "u"
+
+func token(baris string) list string
+    be hasil list string
+    be n = len(baris)
+    be i = 0
+    be kata = ""
+    be ada = false                     # ada kata yang sedang dibangun (termasuk "" bertanda kutip)
+    be kutip = false                   # kata ini memakai kutip atau \ (kosong tetap dihitung kata)
+    loop i < n
+        be c = ord(baris, i)
+        if c == 32 or c == 9
+            if ada
+                add(hasil, "w" + bendera(kutip) + kata)
+                be kata = ""
+                be ada = false
+                be kutip = false
+            be i += 1
+        else if c == 39
+            be ada = true
+            be kutip = true
+            be i += 1
+            loop i < n and ord(baris, i) != 39
+                be kata += chr(ord(baris, i))
+                be i += 1
+            if i >= n
+                be galat = "unmatched '"
+                return hasil
+            be i += 1
+        else if c == 34
+            be ada = true
+            be kutip = true
+            be i += 1
+            loop i < n and ord(baris, i) != 34
+                be d = ord(baris, i)
+                if d == 92 and i + 1 < n and (ord(baris, i + 1) == 34 or ord(baris, i + 1) == 92 or ord(baris, i + 1) == 36)
+                    be kata += chr(ord(baris, i + 1))
+                    be i += 2
+                else if d == 36
+                    be kata += perluas(baris, i)
+                    be i = lanjut
+                else
+                    be kata += chr(d)
+                    be i += 1
+            if i >= n
+                be galat = "unmatched \""
+                return hasil
+            be i += 1
+        else if c == 92
+            if i + 1 < n
+                be kata += chr(ord(baris, i + 1))
+                be ada = true
+                be kutip = true
+                be i += 2
+            else
+                be i += 1
+        else if c == 36
+            be nilai = perluas(baris, i)
+            be i = lanjut
+            if nilai != ""
+                be kata += nilai
+                be ada = true
+        else if c == 35 and not ada
+            be i = n                   # komentar sampai akhir baris
+        else if c == 126 and not ada and (i + 1 >= n or contains(" \t/|&;<>", chr(ord(baris, i + 1))))
+            be kata = MARK + "HOME" + MARK
+            be ada = true
+            be i += 1
+        else if c == 124 or c == 38 or c == 59 or c == 60 or c == 62
+            # operator: kata sebelumnya selesai (kecuali "2" sebelum > yang berarti 2>)
+            be dua = false
+            if c == 62 and ada and kata == "2"
+                be dua = true
+                be ada = false
+                be kata = ""
+            if ada
+                add(hasil, "w" + bendera(kutip) + kata)
+                be kata = ""
+                be ada = false
+                be kutip = false
+            be sambung = ""
+            if i + 1 < n
+                be sambung = chr(ord(baris, i + 1))
+            if c == 124
+                if sambung == "|"
+                    add(hasil, "o||")
+                    be i += 2
+                else
+                    add(hasil, "o|")
+                    be i += 1
+            else if c == 38
+                if sambung == "&"
+                    add(hasil, "o&&")
+                    be i += 2
+                else
+                    be galat = "background jobs (&) are not supported yet"
+                    return hasil
+            else if c == 59
+                add(hasil, "o;")
+                be i += 1
+            else if c == 60
+                add(hasil, "o<")
+                be i += 1
+            else if dua
+                if sambung == "&" and i + 2 < n and ord(baris, i + 2) == 49
+                    add(hasil, "o2>&1")
+                    be i += 3
+                else
+                    add(hasil, "o2>")
+                    be i += 1
+            else
+                if sambung == ">"
+                    add(hasil, "o>>")
+                    be i += 2
+                else
+                    add(hasil, "o>")
+                    be i += 1
+        else
+            be kata += chr(c)
+            be ada = true
+            be i += 1
+    if ada
+        add(hasil, "w" + bendera(kutip) + kata)
+    return hasil
+
+# ---- satu tahap pipeline menjadi daftar:
+#   [0] file masuk  [1] file keluar  [2] "1" kalau ditambah (>>)  [3] file galat (2>)  [4] "1" kalau 2>&1
+#   [5] penetapan variabel di depan (NAMA=nilai dipisah SEP3)  [6..] kata-kata
+lock META = 6
+
+func uraikan(tahap string) list string
+    be masuk = ""
+    be keluar = ""
+    be tambah = "0"
+    be galatFile = ""
+    be dua = "0"
+    be tetap = ""
+    be kata list string
+    be awal = true
+    for e in split(tahap, SEP)
+        if e != ""
+            be k = substr(e, 0, 1)
+            be isi = slice(e, 1)
+            # isi = bendera ("q"/"u") + kata; kata tanpa kutip yang jadi kosong sesudah dibuka dibuang
+            be teks = isiKata(slice(isi, 1))
+            if k == "w"
+                if teks != "" or substr(isi, 0, 1) == "q"
+                    if awal and adaAssign(teks)
+                        be tetap += teks + SEP3
+                    else
+                        be awal = false
+                        add(kata, teks)
+            else if k == "<"
+                be masuk = teks
+            else if k == ">"
+                be keluar = teks
+                be tambah = "0"
+            else if k == "+"
+                be keluar = teks
+                be tambah = "1"
+            else if k == "e"
+                be galatFile = teks
+            else if k == "E"
+                be dua = "1"
+    be hasil list string
+    add(hasil, masuk)
+    add(hasil, keluar)
+    add(hasil, tambah)
+    add(hasil, galatFile)
+    add(hasil, dua)
+    add(hasil, tetap)
+    for w in kata
+        add(hasil, w)
+    return hasil
+
+# ---- perintah bawaan
+func bawaan(nama string) bool
+    return nama == "cd" or nama == "exit" or nama == "export" or nama == "unset" or nama == "pwd" or nama == "echo" or nama == "help"
+
+# bawaan yang mengubah keadaan shell: harus jalan di proses shell sendiri
+func bawaanNegara(nama string) bool
+    return nama == "cd" or nama == "exit" or nama == "export" or nama == "unset"
+
+func jalankanBawaan(a list string) int
+    be nama = a[META]
+    be arg list string
+    for i in range(len(a) - META - 1)
+        add(arg, a[META + 1 + i])
+    if nama == "cd"
+        be tujuan = ambilVar("HOME")
+        if len(arg) >= 1
+            be tujuan = arg[0]
+        if tujuan == "-"
+            be tujuan = ambilVar("OLDPWD")
+            if tujuan == ""
+                kesalahan("cd: OLDPWD is not set")
+                return 1
+            write(tujuan + "\n")
+        be lama = cwd()
+        if tujuan == "" or not cd(tujuan)
+            kesalahan("cd: no such directory: " + tujuan)
+            return 1
+        be vars["OLDPWD"] = lama
+        be vars["PWD"] = cwd()
+        return 0
+    if nama == "exit"
+        be kode = status
+        if len(arg) >= 1
+            be kode = int(arg[0])
+        exit(kode)
+        return kode
+    if nama == "export"
+        for w in arg
+            if adaAssign(w)
+                tetapkan(w)
+        return 0
+    if nama == "unset"
+        for w in arg
+            be vars[w] = TOMB
+        return 0
+    if nama == "pwd"
+        write(cwd() + "\n")
+        return 0
+    if nama == "echo"
+        be mulai = 0
+        be baru = true
+        if len(arg) >= 1 and arg[0] == "-n"
+            be mulai = 1
+            be baru = false
+        be teks = ""
+        for i in range(len(arg) - mulai)
+            if i > 0
+                be teks += " "
+            be teks += arg[mulai + i]
+        if baru
+            be teks += "\n"
+        write(teks)
+        return 0
+    write("ezsh builtins: cd [dir|-], exit [n], export NAME=value, unset NAME, pwd, echo [-n], help\n")
+    write("operators: | < > >> 2> 2>&1 ; && ||   quoting: '..' \"..\" \\   variables: $NAME ${NAME} $?   ~ for home\n")
+    return 0
+
+# ---- menjalankan program
+func cariProgram(nama string) string
+    if contains(nama, "/")
+        return nama
+    be jalur = ambilVar("PATH")
+    if jalur == ""
+        be jalur = "/usr/local/bin:/usr/bin"
+    for d in split(jalur, ":")
+        if d != "" and fileExists(d + "/" + nama)
+            return d + "/" + nama
+    return ""
+
+# lingkungan untuk program: variabel shell ditimpa penetapan satu-kali (extra)
+func bangunEnv(extra string) int
+    be e map string
+    for k in keys(vars)
+        if vars[k] != TOMB
+            be e[k] = vars[k]
+    for a in split(extra, SEP3)
+        if a != ""
+            be p = indexOf(a, "=")
+            be e[substr(a, 0, p)] = slice(a, p + 1)
+    be daftar = keys(e)
+    be arr = alloc(8 * (len(daftar) + 1))
+    for i in range(len(daftar))
+        poke64(arr, 8 * i, cstr(daftar[i] + "=" + e[daftar[i]]))
+    poke64(arr, 8 * len(daftar), 0)
+    return arr
+
+# tidak pernah kembali
+func jalankanProgram(a list string)
+    be nama = a[META]
+    be jalur = cariProgram(nama)
+    if jalur == "" or not fileExists(jalur)
+        if contains(nama, "/")
+            kesalahan("no such file or directory: " + nama)
+        else
+            kesalahan("command not found: " + nama)
+        callp(libc("_exit"), 127)
+    be jumlah = len(a) - META
+    be argv = alloc(8 * (jumlah + 1))
+    for i in range(jumlah)
+        poke64(argv, 8 * i, cstr(a[META + i]))
+    poke64(argv, 8 * jumlah, 0)
+    callp(libc("execve"), cstr(jalur), argv, bangunEnv(a[5]))
+    kesalahan("cannot run " + nama)
+    callp(libc("_exit"), 126)
+
+func tutup(fd int)
+    callp(libc("close"), fd)
+
+# alihkan fd ke file; berhenti dengan pesan kalau gagal (dipakai di proses anak)
+func alihkan(file string, flags int, fd int)
+    be h = s32(callp(libc("open"), cstr(file), flags, 420))
+    if h < 0
+        kesalahan("cannot open " + file)
+        callp(libc("_exit"), 1)
+    callp(libc("dup2"), h, fd)
+    tutup(h)
+
+# menjalankan tahap ke-k dari n di proses anak; mengembalikan pid ke proses induk
+func mulaiTahap(a list string, k int, n int, fds int) int
+    be pid = s32(callp(libc("fork")))
+    if pid != 0
+        return pid
+    # SIGINT dan SIGQUIT kembali normal (shell mengabaikannya, dan itu menurun lewat exec)
+    callp(libc("signal"), 2, 0)
+    callp(libc("signal"), 3, 0)
+    if k > 0
+        callp(libc("dup2"), peek(fds, 8 * (k - 1), "int"), 0)
+    if k < n - 1
+        callp(libc("dup2"), peek(fds, 8 * k + 4, "int"), 1)
+    for j in range(n - 1)
+        tutup(peek(fds, 8 * j, "int"))
+        tutup(peek(fds, 8 * j + 4, "int"))
+    if a[0] != ""
+        alihkan(a[0], 0, 0)
+    if a[1] != ""
+        if a[2] == "1"
+            alihkan(a[1], 1089, 1)
+        else
+            alihkan(a[1], 577, 1)
+    if a[3] != ""
+        alihkan(a[3], 577, 2)
+    if a[4] == "1"
+        callp(libc("dup2"), 1, 2)
+    if len(a) == META
+        callp(libc("_exit"), 0)
+    if bawaan(a[META])
+        callp(libc("_exit"), jalankanBawaan(a))
+    jalankanProgram(a)
+    callp(libc("_exit"), 127)
+    return 0
+
+# kode keluar dari status waitpid
+func kodeKeluar(v int) int
+    if v % 256 == 0
+        return idiv(v, 256) % 256
+    return 128 + (v % 128)
+
+func jalankanPipa(pipa string) int
+    be ts list string
+    for s in split(pipa, SEP2)
+        if s != ""
+            add(ts, s)
+    be n = len(ts)
+    if n == 1
+        be a = uraikan(ts[0])
+        if len(a) == META
+            tetapkan(a[5])
+            return 0
+        if bawaanNegara(a[META])
+            return jalankanBawaan(a)
+    be fds = alloc(8 * n + 8)
+    for k in range(n - 1)
+        callp(libc("pipe"), fds + 8 * k)
+    be pidbuf = alloc(8 * n + 8)
+    for k in range(n)
+        poke64(pidbuf, 8 * k, mulaiTahap(uraikan(ts[k]), k, n, fds))
+    for k in range(n - 1)
+        tutup(peek(fds, 8 * k, "int"))
+        tutup(peek(fds, 8 * k + 4, "int"))
+    be akhir = 1
+    for k in range(n)
+        be pid = peek64(pidbuf, 8 * k)
+        if pid > 0
+            callp(libc("waitpid"), pid, st, 0)
+            if k == n - 1
+                be akhir = kodeKeluar(peek(st, 0, "int"))
+        else
+            kesalahan("cannot start a process (fork failed)")
+    free(fds)
+    free(pidbuf)
+    return akhir
+
+# jalankan satu pipeline kalau syaratnya (sambungan sebelumnya) terpenuhi
+func jalankanBila(sambung string, pipa string)
+    if sambung == "&&" and status != 0
+        return
+    if sambung == "||" and status == 0
+        return
+    be status = jalankanPipa(pipa)
+
+func salahSintaks(dekat string)
+    kesalahan("syntax error near " + dekat)
+    be status = 2
+
+func jalankan(t list string)
+    be n = len(t)
+    be i = 0
+    be sambung = ";"
+    be pipa = ""                       # tahap yang sudah selesai (dipisah SEP2)
+    be cur = ""                        # isi tahap yang sedang dibaca (dipisah SEP)
+    loop i < n
+        be isi = slice(t[i], 1)
+        if substr(t[i], 0, 1) == "w"
+            be cur += t[i] + SEP
+            be i += 1
+        else if isi == "<" or isi == ">" or isi == ">>" or isi == "2>"
+            if i + 1 >= n or substr(t[i + 1], 0, 1) != "w"
+                salahSintaks("newline (missing file name after " + isi + ")")
+                return
+            be pre = "<"
+            if isi == ">"
+                be pre = ">"
+            else if isi == ">>"
+                be pre = "+"
+            else if isi == "2>"
+                be pre = "e"
+            be cur += pre + slice(t[i + 1], 1) + SEP
+            be i += 2
+        else if isi == "2>&1"
+            be cur += "E" + SEP
+            be i += 1
+        else
+            # | || && ;
+            if cur == ""
+                if isi == ";" and pipa == ""
+                    be i += 1
+                else
+                    salahSintaks(isi)
+                    return
+            else
+                be pipa += cur + SEP2
+                be cur = ""
+                if isi == "|"
+                    be i += 1
+                else
+                    jalankanBila(sambung, pipa)
+                    be pipa = ""
+                    be sambung = isi
+                    be i += 1
+    if cur != ""
+        be pipa += cur + SEP2
+    else if pipa != "" or sambung != ";"
+        salahSintaks("newline")
+        return
+    if pipa != ""
+        jalankanBila(sambung, pipa)
+
+func jalankanBaris(baris string)
+    be galat = ""
+    be t = token(baris)
+    if galat != ""
+        kesalahan(galat)
+        be status = 2
+        return
+    jalankan(t)
+
+# ---- masukan
+# satu baris dari stdin (tanpa \n); eof jadi true kalau habis tanpa isi
+func bacaBaris() string
+    be hasil = ""
+    be dapat = false
+    loop true
+        be n = sysCall(0, 0, bufc, 1, 0, 0, 0)
+        if n <= 0
+            if not dapat
+                be eof = true
+            return hasil
+        be dapat = true
+        be c = peek8(bufc, 0)
+        if c == 10
+            return hasil
+        be hasil = hasil + chr(c)
+    return hasil
+
+func prompt(pengguna string, host string) string
+    be esc = chr(27)
+    be rumah = ambilVar("HOME")
+    be dir = cwd()
+    if rumah != "" and (dir == rumah or startsWith(dir, rumah + "/"))
+        be dir = "~" + slice(dir, len(rumah))
+    be tanda = "%"
+    be warna = "[1;34m"
+    if pengguna == "root"
+        be tanda = "#"
+        be warna = "[1;31m"
+    be depan = ""
+    if status != 0
+        be depan = esc + "[31m" + str(status) + esc + "[0m "
+    return depan + esc + warna + pengguna + esc + "[0m@" + host + " " + dir + " " + tanda + " "
+
+# ---- mulai
+be sp = _gget(18)
+be argc = peek64(sp, 0)
+be penunjuk = sp + 8 * (argc + 2)
+be ke = 0
+loop peek64(penunjuk, 8 * ke) != 0
+    be entri = fromC(peek64(penunjuk, 8 * ke))
+    be p = indexOf(entri, "=")
+    if p > 0
+        be vars[substr(entri, 0, p)] = slice(entri, p + 1)
+    be ke += 1
+if ambilVar("HOME") == ""
+    be vars["HOME"] = "/"
+if ambilVar("PATH") == ""
+    be vars["PATH"] = "/usr/local/bin:/usr/bin"
+be vars["PWD"] = cwd()
+
+if argc >= 3 and fromC(peek64(sp, 16)) == "-c"
+    jalankanBaris(fromC(peek64(sp, 24)))
+    exit(status)
+if argc >= 2
+    be berkas = fromC(peek64(sp, 16))
+    if berkas == "-c"
+        kesalahan("usage: ezsh -c 'command'")
+        exit(2)
+    if not fileExists(berkas)
+        kesalahan("no such file: " + berkas)
+        exit(127)
+    for baris in readLines(berkas)
+        jalankanBaris(baris)
+    exit(status)
+
+be interaktif = callp(libc("isatty"), 0) == 1
+be pengguna = ambilVar("USER")
+if pengguna == ""
+    be pengguna = trim(shText("id -un"))
+be host = "localhost"
+if fileExists("/etc/hostname")
+    be host = trim(readFile("/etc/hostname"))
+if interaktif
+    # Ctrl+C dan Ctrl+\ dan Ctrl+Z menghentikan program yang jalan, bukan shell-nya
+    callp(libc("signal"), 2, 1)
+    callp(libc("signal"), 3, 1)
+    callp(libc("signal"), 20, 1)
+loop true
+    if interaktif
+        write(prompt(pengguna, host))
+    be baris = bacaBaris()
+    if eof
+        if interaktif
+            write("\n")
+        break
+    jalankanBaris(baris)
+exit(status)

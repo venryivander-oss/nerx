@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gemmova: buat ISO live yang boot langsung ke desktop nwm. Dijalankan sebagai root di Arch Linux:
 #   sh buat_iso.sh
-# Perlu paket archiso dan binari Linux di out/: nwm, take, mova (nerx build X.nrx -o out/X),
+# Perlu paket archiso dan binari Linux di out/: nwm, take, mova, ezsh (nerx build X.nrx -o out/X),
 # gemmova-install (nerx build install.nrx -o out/gemmova-install) dan nerx-linux (dari folder src: nerx build nrxc.nrx -o ../distro/out/nerx-linux).
 # Hasilnya di out/iso/.
 set -e
@@ -10,7 +10,7 @@ SUMBER="$PWD"
 
 [ "$(id -u)" = 0 ] || { echo "run this as root"; exit 1; }
 command -v mkarchiso >/dev/null || { echo "archiso is missing: pacman -S archiso"; exit 1; }
-for b in nwm take mova gemmova-install nerx-linux; do
+for b in nwm take mova ezsh gemmova-install nerx-linux; do
     [ -f "out/$b" ] || { echo "out/$b is missing: build it first (see the comments at the top)"; exit 1; }
 done
 
@@ -42,6 +42,9 @@ sed -i '/Installation_guide/d' "$P/profiledef.sh"
 install -Dm755 out/nwm "$A/usr/local/bin/nwm"
 install -Dm755 out/take "$A/usr/local/bin/take"
 install -Dm755 out/mova "$A/usr/local/bin/mova"
+install -Dm755 out/ezsh "$A/usr/local/bin/ezsh"
+# daftar shell resmi (chsh hanya mau yang tercatat); berkas ini menggantikan bawaan paket filesystem, jadi isinya lengkap
+printf '# Pathnames of valid login shells.\n# See shells(5) for details.\n\n/bin/sh\n/bin/bash\n/bin/rbash\n/usr/bin/sh\n/usr/bin/bash\n/usr/bin/rbash\n/usr/bin/systemd-home-fallback-shell\n/bin/zsh\n/usr/bin/zsh\n/usr/local/bin/ezsh\n' > "$A/etc/shells"
 install -Dm755 out/gemmova-install "$A/usr/local/bin/gemmova-install"
 cp -r mova "$A/etc/mova"
 install -Dm755 out/nerx-linux "$A/usr/local/lib/nerx/nerx"
@@ -76,7 +79,7 @@ ln -sf ../pacman-init.timer "$A/etc/systemd/system/timers.target.wants/pacman-in
 # ---- nama
 echo gemmova > "$A/etc/hostname"
 sed -i 's/^iso_name=.*/iso_name="gemmova"/; s/^iso_label=.*/iso_label="GEMMOVA_$(date +%Y%m)"/; s/^iso_publisher=.*/iso_publisher="Gemmova"/; s/^iso_application=.*/iso_application="Gemmova Live"/' "$P/profiledef.sh"
-sed -i '/^file_permissions=(/a\  ["/usr/local/bin/nwm"]="0:0:755"\n  ["/usr/local/bin/take"]="0:0:755"\n  ["/usr/local/bin/mova"]="0:0:755"\n  ["/usr/local/bin/gemmova-install"]="0:0:755"\n  ["/usr/local/bin/nerx"]="0:0:755"\n  ["/usr/local/lib/nerx/nerx"]="0:0:755"' "$P/profiledef.sh"
+sed -i '/^file_permissions=(/a\  ["/usr/local/bin/nwm"]="0:0:755"\n  ["/usr/local/bin/take"]="0:0:755"\n  ["/usr/local/bin/mova"]="0:0:755"\n  ["/usr/local/bin/ezsh"]="0:0:755"\n  ["/usr/local/bin/gemmova-install"]="0:0:755"\n  ["/usr/local/bin/nerx"]="0:0:755"\n  ["/usr/local/lib/nerx/nerx"]="0:0:755"' "$P/profiledef.sh"
 # initramfs live: zstd (bawaan archiso xz -9e, ISO sedikit lebih kecil tapi buka-nya ~1,9 dtk di PC asli)
 C="$A/etc/mkinitcpio.conf.d/archiso.conf"
 [ -f "$C" ] && sed -i 's/^COMPRESSION=.*/COMPRESSION="zstd"/; /^COMPRESSION_OPTIONS=/d' "$C"
