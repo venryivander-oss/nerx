@@ -6,7 +6,11 @@
 # Bisa: program + argumen, kutip '..' ".." dan \, $VAR ${VAR} $?, ~, | pipe, < > >> 2> 2>&1,
 #       ; && ||, VAR=nilai (sekali jalan atau menetap), komentar #.
 #       Bawaan: cd exit export unset pwd echo help.
-# Belum (tahap berikutnya): edit baris dan history, wildcard (*), job control (& fg bg), if/for/fungsi, alias.
+# Interaktif (fase A): config di ~/.ezshrc (kunci = nilai, # komentar), reminder yang bisa dimatikan
+#   (ezsh reminder off|on TOPIK, ezsh reminder list), history bernomor permanen di ~/.local/share/ezsh
+#   (history, history clear, history --remove N, history KATA), prompt html (bawaan), minimal, classic.
+# Belum (tahap berikutnya): edit baris (panah, Tab), wildcard (*), job control (& fg bg), if/for/fungsi, alias,
+#   trash + undo + preview, typo_fix, sintaks bash. Kunci config buat itu sudah dibaca dan divalidasi tapi belum berefek.
 # Semua variabel ikut diekspor ke program yang dijalankan. $VAR yang berisi spasi tidak dipecah (seperti zsh).
 # Skrip sistem tetap pakai /bin/sh; ezsh bukan pengganti sh.
 
@@ -26,6 +30,17 @@ be SEP2 = chr(2)                       # pemisah tahap dalam satu pipeline
 be SEP3 = chr(3)                       # pemisah penetapan variabel
 be TOMB = chr(4)                       # penanda variabel yang di-unset
 be MARK = chr(5)                       # mengapit nama variabel di dalam kata: dibuka saat perintahnya jalan
+be cfg map string                      # isi file config apa adanya (kunci -> nilai)
+be bisu list string                    # topik reminder yang dimatikan
+be ingatAktif = true                   # reminders = true/false
+be cfgPrompt = "html"
+be cfgUndo = true
+be cfgPreview = "dangerous-only"
+be cfgTypo = "ask"
+be cfgBashCmd = false
+be cfgBashSyn = false
+be cfgBashrc = false
+be nomorAkhir = 0                      # nomor perintah terakhir di history
 
 func libc(nama string) int
     return dllFn("libc.so.6", nama)
@@ -35,10 +50,292 @@ func s32(v int) int
     poke64(tmp, 0, v)
     return peek(tmp, 0, "int")
 
+func tulisGalat(teks string)
+    sysCall(1, 2, cstr(teks), len(teks), 0, 0, 0)
+
 # pesan galat ke stderr
 func kesalahan(pesan string)
-    be teks = "ezsh: " + pesan + "\n"
-    sysCall(1, 2, cstr(teks), len(teks), 0, 0, 0)
+    tulisGalat("ezsh: " + pesan + "\n")
+
+# ---- berkas
+func buatDir(path string)
+    be jalur = ""
+    for bagian in split(path, "/")
+        if bagian != ""
+            be jalur += "/" + bagian
+            mkdir(jalur)
+
+func tambahBerkas(path string, teks string) bool
+    be fd = s32(callp(libc("open"), cstr(path), 1089, 384))
+    if fd < 0
+        return false
+    sysCall(1, fd, cstr(teks), len(teks), 0, 0, 0)
+    callp(libc("close"), fd)
+    return true
+
+func semuaAngka(s string) bool
+    if s == ""
+        return false
+    for h in split(s, "")
+        if not contains("0123456789", h)
+            return false
+    return true
+
+func dirData() string
+    return ambilVar("HOME") + "/.local/share/ezsh"
+
+# ---- reminders: pesan yang bisa dimatikan per topik
+#   ezsh: <utama>
+#       <tengah>
+#       <akhir>     (bawaan: run "ezsh reminder off TOPIK" to hide this.)
+func topikSah(t string) bool
+    if t == ""
+        return false
+    for h in split(t, "")
+        if not (hurufVar(ord(h, 0), false) or h == "-")
+            return false
+    return true
+
+func muatBisu()
+    be f = dirData() + "/muted"
+    if fileExists(f)
+        for b in readLines(f)
+            if trim(b) != "" and not contains(bisu, trim(b))
+                add(bisu, trim(b))
+
+func ingatkan(topik string, utama string, tengah string, akhir string)
+    if not ingatAktif or contains(bisu, topik)
+        return
+    be teks = "ezsh: " + utama + "\n"
+    if tengah != ""
+        be teks += "    " + tengah + "\n"
+    if akhir == ""
+        be teks += "    run \"ezsh reminder off " + topik + "\" to hide this.\n"
+    else
+        be teks += "    " + akhir + "\n"
+    tulisGalat(teks)
+
+# ezsh reminder off|on TOPIK, ezsh reminder list
+func perintahReminder(arg list string) int
+    muatBisu()
+    if len(arg) == 1 and arg[0] == "list"
+        if len(bisu) == 0
+            write("no reminders are hidden\n")
+        for t in bisu
+            write(t + "\n")
+        return 0
+    if len(arg) == 2 and (arg[0] == "off" or arg[0] == "on") and topikSah(arg[1])
+        be baru list string
+        for t in bisu
+            if t != arg[1]
+                add(baru, t)
+        if arg[0] == "off"
+            add(baru, arg[1])
+        be teks = ""
+        for t in baru
+            be teks += t + "\n"
+        buatDir(dirData())
+        writeFile(dirData() + "/muted", teks)
+        if arg[0] == "off"
+            write("reminder " + arg[1] + " is hidden\n")
+        else
+            write("reminder " + arg[1] + " is shown\n")
+        return 0
+    kesalahan("usage: ezsh reminder off TOPIC | ezsh reminder on TOPIC | ezsh reminder list")
+    return 2
+
+# ---- config: ~/.ezshrc, baris "kunci = nilai", # komentar
+func buangKomentar(b string) string
+    be hasil = ""
+    be dlm = false
+    for h in split(b, "")
+        if h == "\""
+            be dlm = not dlm
+        if h == "#" and not dlm
+            break
+        be hasil += h
+    return hasil
+
+func nilaiBool(kunci string, bawaan bool) bool
+    if not contains(cfg, kunci)
+        return bawaan
+    be v = cfg[kunci]
+    if v == "true"
+        return true
+    if v == "false"
+        return false
+    be pakai = "false"
+    if bawaan
+        be pakai = "true"
+    ingatkan(kunci, kunci + " = \"" + v + "\" is not valid, using " + pakai + ".", "valid values: true, false.", "")
+    return bawaan
+
+func nilaiPilihan(kunci string, bawaan string, pilihan list string) string
+    if not contains(cfg, kunci)
+        return bawaan
+    be v = cfg[kunci]
+    if contains(pilihan, v)
+        return v
+    be daftar = ""
+    for i in range(len(pilihan))
+        if i > 0
+            be daftar += ", "
+        be daftar += "\"" + pilihan[i] + "\""
+    ingatkan(kunci, kunci + " = \"" + v + "\" is not valid, using \"" + bawaan + "\".", "valid values: " + daftar + ".", "")
+    return bawaan
+
+func muatConfig()
+    be berkas = ambilVar("HOME") + "/.ezshrc"
+    if fileExists(berkas)
+        be no = 0
+        for b in readLines(berkas)
+            be no += 1
+            be bersih = trim(buangKomentar(b))
+            if bersih != ""
+                be p = indexOf(bersih, "=")
+                if p <= 0
+                    ingatkan("config_syntax", "line " + str(no) + " of " + berkas + " is not \"key = value\", ignoring it.", "", "")
+                else
+                    be k = trim(substr(bersih, 0, p))
+                    be v = trim(slice(bersih, p + 1))
+                    if len(v) >= 2 and startsWith(v, "\"") and substr(v, len(v) - 1, 1) == "\""
+                        be v = substr(v, 1, len(v) - 2)
+                    be cfg[k] = v
+    # reminders dulu, karena menentukan apakah pesan lain tampil
+    be ingatAktif = nilaiBool("reminders", true)
+    be kenal = split("add_bash_commands add_bash_syntax use_bashrc prompt undo preview typo_fix reminders")
+    for k in keys(cfg)
+        if not contains(kenal, k)
+            ingatkan("unknown_setting", "unknown setting \"" + k + "\" in " + berkas + ", ignoring it.", "", "")
+    be cfgBashCmd = nilaiBool("add_bash_commands", false)
+    be cfgBashSyn = nilaiBool("add_bash_syntax", false)
+    be cfgBashrc = nilaiBool("use_bashrc", false)
+    if cfgBashrc and not cfgBashSyn
+        be cfgBashSyn = true
+        ingatkan("bash_syntax", "add_bash_syntax is on because it's needed by use_bashrc.", "", "set use_bashrc to false or run \"ezsh reminder off bash_syntax\" to hide this.")
+    be cfgPrompt = nilaiPilihan("prompt", "html", split("html minimal classic custom"))
+    if cfgPrompt == "custom"
+        ingatkan("prompt_custom", "prompt = \"custom\" has no template yet, using \"html\".", "", "")
+        be cfgPrompt = "html"
+    be cfgUndo = nilaiBool("undo", true)
+    be cfgPreview = nilaiPilihan("preview", "dangerous-only", split("dangerous-only always never"))
+    be cfgTypo = nilaiPilihan("typo_fix", "ask", split("ask auto off"))
+
+# ---- history: ~/.local/share/ezsh/history ("NOMOR perintah" per baris) dan counter (nomor terakhir yang pernah dipakai)
+func jalurRiwayat() string
+    return dirData() + "/history"
+
+func jalurHitung() string
+    return dirData() + "/counter"
+
+func bacaHitung() int
+    be f = jalurHitung()
+    if fileExists(f)
+        be s = trim(readFile(f))
+        if semuaAngka(s)
+            return int(s)
+    return 0
+
+# nomor di awal baris history, atau -1
+func nomorBaris(b string) int
+    be p = indexOf(b, " ")
+    if p <= 0
+        return 0 - 1
+    if not semuaAngka(substr(b, 0, p))
+        return 0 - 1
+    return int(substr(b, 0, p))
+
+func perintahBaris(b string) string
+    return slice(b, indexOf(b, " ") + 1)
+
+func muatNomor()
+    be n = bacaHitung()
+    if fileExists(jalurRiwayat())
+        for b in readLines(jalurRiwayat())
+            if nomorBaris(b) > n
+                be n = nomorBaris(b)
+    be nomorAkhir = n
+
+func catat(baris string)
+    be n = bacaHitung()
+    if n < nomorAkhir
+        be n = nomorAkhir
+    be n += 1
+    be nomorAkhir = n
+    writeFile(jalurHitung(), str(n))
+    tambahBerkas(jalurRiwayat(), str(n) + " " + baris + "\n")
+
+# satu kata pola cocok kalau sama persis dengan salah satu kata di perintah; pola berspasi atau berkutip: potongan teks
+func cocokSatu(perintah string, pola string) bool
+    if contains(pola, " ") or contains(pola, "\"") or contains(pola, "'")
+        return contains(perintah, pola)
+    be kata = ""
+    for h in split(perintah, "")
+        if contains(" \t|&;<>()", h)
+            if kata == pola
+                return true
+            be kata = ""
+        else
+            be kata += h
+    return kata == pola
+
+func cocok(perintah string, pola list string) bool
+    for p in pola
+        if not cocokSatu(perintah, p)
+            return false
+    return true
+
+func spasi(n int) string
+    be s = ""
+    for i in range(n)
+        be s += " "
+    return s
+
+# history | history KATA... | history clear | history --remove NOMOR...
+func riwayat(arg list string) int
+    be f = jalurRiwayat()
+    if len(arg) >= 1 and arg[0] == "clear"
+        if len(arg) != 1
+            kesalahan("history: clear takes no arguments")
+            return 2
+        writeFile(f, "")
+        return 0
+    if len(arg) >= 1 and arg[0] == "--remove"
+        if len(arg) == 1
+            kesalahan("usage: history --remove NUMBER...")
+            return 2
+        be buang list string
+        for i in range(len(arg) - 1)
+            if not semuaAngka(arg[i + 1])
+                kesalahan("history: not a number: " + arg[i + 1])
+                return 2
+            add(buang, str(int(arg[i + 1])))
+        be sisa = ""
+        be hilang = 0
+        if fileExists(f)
+            for b in readLines(f)
+                if b != ""
+                    if contains(buang, str(nomorBaris(b)))
+                        be hilang += 1
+                    else
+                        be sisa += b + "\n"
+        if hilang == 0
+            kesalahan("history: no such entry")
+            return 1
+        writeFile(f, sisa)
+        return 0
+    be terpilih list string
+    be lebar = 0
+    if fileExists(f)
+        for b in readLines(f)
+            if nomorBaris(b) >= 0 and cocok(perintahBaris(b), arg)
+                add(terpilih, b)
+                if indexOf(b, " ") > lebar
+                    be lebar = indexOf(b, " ")
+    for b in terpilih
+        be nm = substr(b, 0, indexOf(b, " "))
+        write(spasi(lebar - len(nm)) + nm + "  " + perintahBaris(b) + "\n")
+    return 0
 
 # ---- variabel
 func ambilVar(nama string) string
@@ -307,7 +604,7 @@ func uraikan(tahap string) list string
 
 # ---- perintah bawaan
 func bawaan(nama string) bool
-    return nama == "cd" or nama == "exit" or nama == "export" or nama == "unset" or nama == "pwd" or nama == "echo" or nama == "help"
+    return nama == "cd" or nama == "exit" or nama == "export" or nama == "unset" or nama == "pwd" or nama == "echo" or nama == "help" or nama == "history"
 
 # bawaan yang mengubah keadaan shell: harus jalan di proses shell sendiri
 func bawaanNegara(nama string) bool
@@ -368,7 +665,10 @@ func jalankanBawaan(a list string) int
             be teks += "\n"
         write(teks)
         return 0
-    write("ezsh builtins: cd [dir|-], exit [n], export NAME=value, unset NAME, pwd, echo [-n], help\n")
+    if nama == "history"
+        return riwayat(arg)
+    write("ezsh builtins: cd [dir|-], exit [n], export NAME=value, unset NAME, pwd, echo [-n], history, help\n")
+    write("history: history [WORD...] | history clear | history --remove NUMBER...   ezsh reminder off|on|list\n")
     write("operators: | < > >> 2> 2>&1 ; && ||   quoting: '..' \"..\" \\   variables: $NAME ${NAME} $?   ~ for home\n")
     return 0
 
@@ -605,15 +905,22 @@ func prompt(pengguna string, host string) string
     be dir = cwd()
     if rumah != "" and (dir == rumah or startsWith(dir, rumah + "/"))
         be dir = "~" + slice(dir, len(rumah))
-    be tanda = "%"
-    be warna = "[1;34m"
-    if pengguna == "root"
-        be tanda = "#"
-        be warna = "[1;31m"
-    be depan = ""
+    # nomor perintah yang akan diketik; merah kalau perintah sebelumnya gagal
+    be nomor = str(nomorAkhir + 1)
     if status != 0
-        be depan = esc + "[31m" + str(status) + esc + "[0m "
-    return depan + esc + warna + pengguna + esc + "[0m@" + host + " " + dir + " " + tanda + " "
+        be nomor = esc + "[31m" + nomor + esc + "[0m"
+    if cfgPrompt == "minimal"
+        return dir + " " + nomor + "\n> "
+    if cfgPrompt == "classic"
+        be bagian = split(dir, "/")
+        be nama = bagian[len(bagian) - 1]
+        if nama == ""
+            be nama = "/"
+        be tanda = "$"
+        if pengguna == "root"
+            be tanda = "#"
+        return "[" + pengguna + "@" + host + " " + nama + "]" + tanda + " "
+    return "<" + pengguna + ">(" + dir + ")</" + pengguna + ">" + nomor + "\n> "
 
 # ---- mulai
 be sp = _gget(18)
@@ -632,6 +939,11 @@ if ambilVar("PATH") == ""
     be vars["PATH"] = "/usr/local/bin:/usr/bin"
 be vars["PWD"] = cwd()
 
+if argc >= 2 and fromC(peek64(sp, 16)) == "reminder"
+    be argRem list string
+    for i in range(argc - 2)
+        add(argRem, fromC(peek64(sp, 24 + 8 * i)))
+    exit(perintahReminder(argRem))
 if argc >= 3 and fromC(peek64(sp, 16)) == "-c"
     jalankanBaris(fromC(peek64(sp, 24)))
     exit(status)
@@ -659,6 +971,10 @@ if interaktif
     callp(libc("signal"), 2, 1)
     callp(libc("signal"), 3, 1)
     callp(libc("signal"), 20, 1)
+    buatDir(dirData())
+    muatBisu()
+    muatConfig()
+    muatNomor()
 loop true
     if interaktif
         write(prompt(pengguna, host))
@@ -667,5 +983,7 @@ loop true
         if interaktif
             write("\n")
         break
+    if interaktif and trim(baris) != ""
+        catat(baris)
     jalankanBaris(baris)
 exit(status)
