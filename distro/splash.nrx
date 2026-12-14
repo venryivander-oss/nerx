@@ -1,0 +1,332 @@
+# gemmova-splash: layar loading Gemmova, digambar langsung ke framebuffer (/dev/fb0).
+#   gemmova-splash        jalan sampai desktop mengambil layar, disuruh berhenti, atau 90 detik
+#   gemmova-splash quit   hentikan (dipakai sebelum prompt login teks)
+# Dinyalakan dari initramfs (hook gemmova-splash). switch_root memindahkan /run dan /dev, jadi keduanya
+# dibuka sekali di awal dan dipakai lewat openat.
+
+lib nrx_os
+lib nrx_crudfile
+
+func libc(nama string) int
+    return dllFn("libc.so.6", nama)
+
+be prim list int                     # huruf: jenis, a, b, c, d (dalam 1/100 satuan desain)
+be bidang list int                    # sisi permata: 6 angka titik (1/100 satuan desain) + 1 jumlah titik
+be runfd = 0
+be devfd = 0
+be sc = 100                           # piksel per satuan desain, persen
+be lebar = 0                          # kotak gambar, piksel
+be tinggi = 0
+
+# ---- bentuk (koordinat desain: titik nol di tengah lingkaran titik)
+func segi(x1 int, y1 int, x2 int, y2 int)
+    add(prim, 0)
+    add(prim, x1)
+    add(prim, y1)
+    add(prim, x2)
+    add(prim, y2)
+
+func bulat(jenis int, cx int, cy int, r int)
+    add(prim, jenis)
+    add(prim, cx)
+    add(prim, cy)
+    add(prim, r)
+    add(prim, 0)
+
+func sisi(daftar string)
+    be t = split(daftar)
+    for i in range(8)
+        if i < len(t)
+            add(bidang, int(t[i]) * 100)
+        else
+            add(bidang, 0)
+    add(bidang, idiv(len(t), 2))
+
+func bentuk()
+    sisi("-21 -30 0 -30 -13 -7 -42 -7")
+    sisi("0 -30 13 -7 -13 -7")
+    sisi("0 -30 21 -30 42 -7 13 -7")
+    sisi("-42 -7 -13 -7 0 44")
+    sisi("-13 -7 13 -7 0 44")
+    sisi("13 -7 42 -7 0 44")
+    # "gemmova", garis dasar y = 125; jenis 1 cincin, 2 setengah atas, 3 setengah bawah, 4 cincin "e"
+    be y = 12500
+    # g
+    bulat(1, -5000, y - 650, 550)
+    segi(-4450, y - 1200, -4450, y + 400)
+    bulat(3, -5000, y + 400, 550)
+    # e
+    bulat(4, -3350, y - 650, 550)
+    segi(-3900, y - 650, -2800, y - 650)
+    # m m
+    for i in range(2)
+        be x = -2250 + i * 1950
+        segi(x, y - 1150, x, y - 100)
+        segi(x + 700, y - 800, x + 700, y - 100)
+        segi(x + 1400, y - 800, x + 1400, y - 100)
+        bulat(2, x + 350, y - 800, 350)
+        bulat(2, x + 1050, y - 800, 350)
+    # o
+    bulat(1, 2200, y - 650, 550)
+    # v
+    segi(3200, y - 1200, 3700, y - 100)
+    segi(3700, y - 100, 4200, y - 1200)
+    # a
+    bulat(1, 5000, y - 650, 550)
+    segi(5550, y - 1200, 5550, y - 100)
+
+func akar(n int) int
+    if n <= 0
+        return 0
+    be x = n
+    be z = idiv(x + 1, 2)
+    loop z < x
+        be x = z
+        be z = idiv(idiv(n, z) + z, 2)
+    return x
+
+# apakah titik (px, py) kena tulisan
+func kenaHuruf(px int, py int) bool
+    be tebal = 170
+    be i = 0
+    loop i < len(prim)
+        be jenis = prim[i]
+        be ax = px - prim[i + 1]
+        be ay = py - prim[i + 2]
+        if jenis == 0
+            be bx = prim[i + 3] - prim[i + 1]
+            be by = prim[i + 4] - prim[i + 2]
+            be dot = ax * bx + ay * by
+            be l2 = bx * bx + by * by
+            be d2 = ax * ax + ay * ay
+            if dot >= l2
+                be d2 = (ax - bx) * (ax - bx) + (ay - by) * (ay - by)
+            else if dot > 0
+                be d2 = d2 - idiv(dot * dot, l2)
+            if d2 <= tebal * tebal
+                return true
+        else
+            be d2 = ax * ax + ay * ay
+            be r = prim[i + 3]
+            if d2 >= (r - tebal) * (r - tebal) and d2 <= (r + tebal) * (r + tebal)
+                if jenis == 1
+                    return true
+                if jenis == 2 and ay <= 0
+                    return true
+                if jenis == 3 and ay >= 0
+                    return true
+                # mulut "e" terbuka di kanan bawah
+                if jenis == 4 and not (ax > 0 and ay > 0 and ay * 10 < ax * 9)
+                    return true
+        be i += 5
+    return false
+
+# apakah titik kena permata: di dalam salah satu sisi, sejauh >= 1.5 dari tepinya (celah antar sisi)
+func kenaPermata(px int, py int) bool
+    be i = 0
+    loop i < len(bidang)
+        be n = bidang[i + 8]
+        be dalam = true
+        for k in range(n)
+            be j = (k + 1) % n
+            be ax = bidang[i + k * 2]
+            be ay = bidang[i + k * 2 + 1]
+            be ex = bidang[i + j * 2] - ax
+            be ey = bidang[i + j * 2 + 1] - ay
+            if ex * (py - ay) - ey * (px - ax) < 150 * akar(ex * ex + ey * ey)
+                be dalam = false
+                break
+        if dalam
+            return true
+        be i += 9
+    return false
+
+# warna logo (180, 190, 254) dengan kepekatan 0..1600
+func warna(a int) int
+    return idiv(180 * a, 1600) * 65536 + idiv(190 * a, 1600) * 256 + idiv(254 * a, 1600)
+
+# bagian yang diam: permata dan tulisan, 4x4 sampel per piksel
+func gambarDasar(buf int)
+    callp(libc("memset"), buf, 0, lebar * tinggi * 4)
+    for j in range(tinggi)
+        be dy = -9500 + idiv((j * 8 + 4) * 10000, 8 * sc)
+        if (dy > -3400 and dy < 4800) or (dy > 10900 and dy < 13800)
+            for i in range(lebar)
+                be dx = -10000 + idiv((i * 8 + 4) * 10000, 8 * sc)
+                if dx > -6200 and dx < 6200
+                    be kena = 0
+                    for a in range(4)
+                        be sy = -9500 + idiv((j * 8 + a * 2 + 1) * 10000, 8 * sc)
+                        for b in range(4)
+                            be sx = -10000 + idiv((i * 8 + b * 2 + 1) * 10000, 8 * sc)
+                            if sy < 6000
+                                if kenaPermata(sx, sy)
+                                    be kena += 100
+                            else if kenaHuruf(sx, sy)
+                                be kena += 100
+                    if kena > 0
+                        poke(buf, (j * lebar + i) * 4, "int", warna(kena))
+
+# sin(k * 7.5 derajat) * 1000, k = 0..47
+func sinus(k int) int
+    be q = split("0 131 259 383 500 609 707 793 866 924 966 991 1000")
+    be k = k % 48
+    if k > 24
+        return 0 - sinus(k - 24)
+    if k > 12
+        be k = 24 - k
+    return int(q[k])
+
+# enam titik yang berputar; kepalanya paling terang
+func gambarTitik(buf int, langkah int)
+    for n in range(6)
+        be sudut = (48 - langkah % 48) + n * 4
+        # pusat dalam 1/100 satuan desain, lalu ke piksel x16
+        be cx = 80 * sinus(sudut) * 100
+        be cy = -80 * sinus(sudut + 12) * 100
+        be px = idiv((idiv(cx, 1000) + 10000) * sc * 16, 10000)
+        be py = idiv((idiv(cy, 1000) + 9500) * sc * 16, 10000)
+        be r = idiv((600 - n * 50) * sc * 16, 10000)
+        be pekat = 100 - n * 15
+        for j in range(idiv(py - r, 16), idiv(py + r, 16) + 1)
+            for i in range(idiv(px - r, 16), idiv(px + r, 16) + 1)
+                if i >= 0 and j >= 0 and i < lebar and j < tinggi
+                    be kena = 0
+                    for a in range(4)
+                        for b in range(4)
+                            be ex = i * 16 + b * 4 + 2 - px
+                            be ey = j * 16 + a * 4 + 2 - py
+                            if ex * ex + ey * ey <= r * r
+                                be kena += 100
+                    if kena > 0
+                        poke(buf, (j * lebar + i) * 4, "int", warna(idiv(kena * pekat, 100)))
+
+# ---- layar
+func buka(dirfd int, nama string, mode int) int
+    return sysCall(257, dirfd, cstr(nama), mode, 420, 0, 0)
+
+func tutup(fd int)
+    sysCall(3, fd, 0, 0, 0, 0, 0)
+
+func ada(nama string) bool
+    be fd = buka(runfd, nama, 0)
+    if fd < 0
+        return false
+    tutup(fd)
+    return true
+
+func keKonsol(teks string)
+    be fd = buka(devfd, "tty1", 1)
+    if fd >= 0
+        sysCall(1, fd, cstr(teks), len(teks), 0, 0, 0)
+        tutup(fd)
+
+# true kalau X sudah memegang layar (KD_GRAPHICS)
+func dipakaiDesktop() bool
+    be fd = buka(devfd, "tty0", 0)
+    if fd < 0
+        return false
+    be m = alloc(8)
+    poke(m, 0, "int", 0)
+    sysCall(16, fd, 19259, m, 0, 0, 0)        # KDGETMODE
+    be hasil = peek(m, 0, "int") == 1
+    free(m)
+    tutup(fd)
+    return hasil
+
+func jalan()
+    be runfd = buka(-100, "/run", 65536)
+    be devfd = buka(-100, "/dev", 65536)
+    if runfd < 0 or devfd < 0 or ada("gemmova-splash.stop")
+        return
+    be fdp = buka(runfd, "gemmova-splash.pid", 577)
+    if fdp >= 0
+        tutup(fdp)
+    bentuk()
+
+    be info = alloc(256)                      # fb_var_screeninfo dan fb_fix_screeninfo
+    be fix = alloc(256)
+    be buf = 0
+    be dasar = 0
+    be baris = 0
+    be xres = 0
+    be yres = 0
+    be ulang = 0                             # hitungan menuju hapus seluruh layar berikutnya
+    for f in range(2700)
+        if ada("gemmova-splash.stop") or dipakaiDesktop()
+            break
+        # dibuka ulang tiap frame: driver GPU mengganti framebuffer di tengah boot
+        be fb = buka(devfd, "fb0", 2)
+        if fb < 0
+            callp(libc("usleep"), 33000)
+            continue
+        callp(libc("memset"), info, 0, 256)
+        callp(libc("memset"), fix, 0, 256)
+        sysCall(16, fb, 17920, info, 0, 0, 0)   # FBIOGET_VSCREENINFO
+        sysCall(16, fb, 17922, fix, 0, 0, 0)    # FBIOGET_FSCREENINFO
+        be w = peek(info, 0, "int")
+        be h = peek(info, 4, "int")
+        be garis = peek(fix, 48, "int")
+        if peek(info, 24, "int") != 32 or w < 200 or h < 200
+            tutup(fb)
+            callp(libc("usleep"), 100000)
+            continue
+        if w != xres or h != yres
+            be xres = w
+            be yres = h
+            be sc = idiv(yres * 100, 520)
+            if sc * 2 > xres
+                be sc = idiv(xres, 2)
+            be lebar = 2 * sc
+            be tinggi = idiv(236 * sc, 100)
+            if buf != 0
+                free(buf)
+                free(dasar)
+                free(baris)
+            be buf = alloc(lebar * tinggi * 4)
+            be dasar = alloc(lebar * tinggi * 4)
+            be baris = alloc(xres * 4)
+            callp(libc("memset"), baris, 0, xres * 4)
+            gambarDasar(dasar)
+            be ulang = 0
+            # dengan "quiet" kernel baru mengambil alih layar setelah ada huruf tercetak (spasi tidak
+            # dihitung); sebelum itu gambar kita tidak kelihatan. Titiknya langsung tertimpa.
+            keKonsol(chr(27) + "[?25l.")
+        callp(libc("memcpy"), buf, dasar, lebar * tinggi * 4)
+        gambarTitik(buf, f)
+        be ox = idiv(xres - lebar, 2)
+        be oy = idiv(yres - tinggi, 2)
+        # sesekali seluruh layar dihitamkan (menimpa teks konsol), tanpa mengedipkan kotak gambar
+        if ulang == 0
+            for y in range(yres)
+                if y < oy or y >= oy + tinggi
+                    sysCall(18, fb, baris, xres * 4, y * garis, 0, 0)
+                else
+                    sysCall(18, fb, baris, ox * 4, y * garis, 0, 0)
+                    sysCall(18, fb, baris, (xres - ox - lebar) * 4, y * garis + (ox + lebar) * 4, 0, 0)
+        be ulang = (ulang + 1) % 6
+        for j in range(tinggi)
+            sysCall(18, fb, buf + j * lebar * 4, lebar * 4, (oy + j) * garis + ox * 4, 0, 0)
+        tutup(fb)
+        callp(libc("usleep"), 33000)
+
+    # layar milik desktop: biarkan; selain itu kembalikan ke konsol teks
+    if not dipakaiDesktop()
+        keKonsol(chr(27) + "[2J" + chr(27) + "[H" + chr(27) + "[?25h")
+    sysCall(263, runfd, cstr("gemmova-splash.pid"), 0, 0, 0, 0)
+
+func hentikan()
+    writeFile("/run/gemmova-splash.stop", "")
+    for i in range(40)
+        if not fileExists("/run/gemmova-splash.pid")
+            return
+        callp(libc("usleep"), 50000)
+
+func utama()
+    be sp = _gget(18)
+    if peek64(sp, 0) >= 2 and fromC(peek64(sp, 16)) == "quit"
+        hentikan()
+        return
+    jalan()
+
+utama()

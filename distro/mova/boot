@@ -14,14 +14,14 @@ grep -qs '^LOCAL' /etc/adjtime && hwclock --hctosys
 t mounts
 
 # perangkat (keyboard, mouse, GPU, disk, kartu jaringan): udev mulai bekerja di latar belakang
-/usr/lib/systemd/systemd-udevd --daemon
+/usr/lib/systemd/systemd-udevd --daemon >/dev/null 2>&1
 udevadm trigger --action=add --type=subsystems
 udevadm trigger --action=add --type=devices
 t udev-trigger
 
 # selama udev bekerja, kerjakan yang tidak bergantung padanya
 mount -a
-/usr/lib/systemd/systemd-modules-load
+/usr/lib/systemd/systemd-modules-load >/dev/null
 /usr/lib/systemd/systemd-sysctl
 systemd-tmpfiles --create --remove --boot >/dev/null 2>&1
 rm -f /run/nologin

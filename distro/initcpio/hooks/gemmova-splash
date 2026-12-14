@@ -1,0 +1,8 @@
+#!/usr/bin/ash
+
+run_hook() {
+    # tanpa "splash" di baris perintah kernel, pesan boot tampil seperti biasa
+    if [ -n "$splash" ]; then
+        /usr/local/bin/gemmova-splash </dev/null >/dev/null 2>&1 &
+    fi
+}

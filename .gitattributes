@@ -1,3 +1,4 @@
 # skrip shell harus tetap LF, juga kalau di-checkout di Windows
 *.sh text eol=lf
 distro/mova/** text eol=lf
+distro/initcpio/** text eol=lf

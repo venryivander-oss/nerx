@@ -1,3 +1,4 @@
 #!/bin/sh
 # jaringan kabel; wifi belum diurus
-exec dhcpcd -B -q
+mkdir -p /run/mova
+exec dhcpcd -B -q >/run/mova/dhcp.log 2>&1

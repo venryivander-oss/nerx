@@ -259,7 +259,7 @@ tulis("/etc/mkinitcpio.d/linux.preset", "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESE
 be grafis = "kms "
 if shCode("lspci -n -d 10de: | grep -q .") == 0
     be grafis = ""
-tulis("/etc/mkinitcpio.conf.d/gemmova.conf", "HOOKS=(base udev autodetect microcode modconf " + grafis + "keyboard block filesystems)\n")
+tulis("/etc/mkinitcpio.conf.d/gemmova.conf", "HOOKS=(base udev gemmova-splash autodetect microcode modconf " + grafis + "keyboard block filesystems)\n")
 jalan("arch-chroot /mnt mkinitcpio -P >/tmp/mkinitcpio.log 2>&1")
 jalan("arch-chroot /mnt sh -c 'pacman-key --init && pacman-key --populate archlinux' >/tmp/keyring.log 2>&1")
 
@@ -272,19 +272,23 @@ jalan("chmod 440 /mnt/etc/sudoers.d/wheel")
 be rumah = "/home/" + nama
 tulis(rumah + "/.zshrc", "PROMPT='%n@%m %~ %# '\n")
 tulis(rumah + "/.zprofile", "# start the desktop on the first screen\nif [ \"$(tty)\" = /dev/tty1 ]; then\n    startx\nfi\n")
-tulis(rumah + "/.ezprofile", "# start the desktop on the first screen\nif $(tty) == /dev/tty1:\n    startx\n")
+tulis(rumah + "/.ezprofile", "# start the desktop on the first screen\nif $(tty) == /dev/tty1:\n    startx > /tmp/startx.log 2>&1\n")
 tulis(rumah + "/.xinitrc", "xterm -bg \"#1e1e2e\" -fg \"#cdd6f4\" -cr \"#b4befe\" -fa Monospace -fs 11 -b 12 &\nexec nwm\n")
 jalan("arch-chroot /mnt chown -R " + nama + ":" + nama + " " + rumah)
 if otomatis
     jalan("mkdir -p /mnt/etc/systemd/system/getty@tty1.service.d")
     tulis("/etc/systemd/system/getty@tty1.service.d/autologin.conf", "[Service]\nExecStart=\nExecStart=-/sbin/agetty -o '-p -f -- \\\\u' --noclear --autologin " + nama + " %I $TERM\n")
+else
+    # tanpa autologin, loading screen berhenti sebelum prompt login tampil
+    jalan("mkdir -p /mnt/etc/systemd/system/getty@tty1.service.d")
+    tulis("/etc/systemd/system/getty@tty1.service.d/splash.conf", "[Service]\nExecStartPre=-/usr/local/bin/gemmova-splash quit\n")
 
 # mova sebagai init (percobaan): layar pertama dan izin jalan untuk skripnya
 # autologin: desktop langsung dari mova (tanpa agetty, login, zsh); kalau tidak, layar login biasa
 if otomatis
     tulis("/etc/mova/services/desktop", "#!/bin/sh\ncd /home/" + nama + "\nexec runuser -u " + nama + " -- env HOME=/home/" + nama + " USER=" + nama + " LOGNAME=" + nama + " startx -- vt1\n")
 else
-    tulis("/etc/mova/services/tty1", "#!/bin/sh\nexec agetty --noclear tty1 linux\n")
+    tulis("/etc/mova/services/tty1", "#!/bin/sh\n/usr/local/bin/gemmova-splash quit\nexec agetty --noclear tty1 linux\n")
 jalan("chmod 755 /mnt/etc/mova/boot /mnt/etc/mova/shutdown /mnt/etc/mova/services/*")
 
 print "[5/5] installing the boot loader"
@@ -299,9 +303,9 @@ else
     jalan("arch-chroot /mnt bootctl install >/tmp/bootctl.log 2>&1")
     tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 0\n")
 be uuid = trim(shText("blkid -s UUID -o value " + akar))
-tulis("/boot/loader/entries/gemmova.conf", "title Gemmova\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet\n")
+tulis("/boot/loader/entries/gemmova.conf", "title Gemmova\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet splash loglevel=3 systemd.show_status=false rd.udev.log_level=3\n")
 # tidak jadi bawaan: dipilih sekali dengan  sudo bootctl set-oneshot gemmova-mova.conf
-tulis("/boot/loader/entries/gemmova-mova.conf", "title Gemmova (mova, experimental)\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet init=/usr/local/bin/mova\n")
+tulis("/boot/loader/entries/gemmova-mova.conf", "title Gemmova (mova, experimental)\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=" + uuid + " rootflags=subvol=@ rw quiet splash loglevel=3 rd.udev.log_level=3 init=/usr/local/bin/mova\n")
 
 be tanpaMenu = false
 if sisip

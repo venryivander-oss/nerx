@@ -2,7 +2,7 @@
 # Gemmova: buat ISO live yang boot langsung ke desktop nwm. Dijalankan sebagai root di Arch Linux:
 #   sh buat_iso.sh
 # Perlu paket archiso dan binari Linux di out/: nwm, take, mova, ezsh (nerx build X.nrx -o out/X),
-# gemmova-install (nerx build install.nrx -o out/gemmova-install) dan nerx-linux (dari folder src: nerx build nrxc.nrx -o ../distro/out/nerx-linux).
+# gemmova-splash (nerx build splash.nrx -o out/gemmova-splash), gemmova-install (nerx build install.nrx -o out/gemmova-install) dan nerx-linux (dari folder src: nerx build nrxc.nrx -o ../distro/out/nerx-linux).
 # Hasilnya di out/iso/.
 set -e
 cd "$(dirname "$0")"
@@ -10,7 +10,7 @@ SUMBER="$PWD"
 
 [ "$(id -u)" = 0 ] || { echo "run this as root"; exit 1; }
 command -v mkarchiso >/dev/null || { echo "archiso is missing: pacman -S archiso"; exit 1; }
-for b in nwm take mova ezsh gemmova-install nerx-linux; do
+for b in nwm take mova ezsh gemmova-splash gemmova-install nerx-linux; do
     [ -f "out/$b" ] || { echo "out/$b is missing: build it first (see the comments at the top)"; exit 1; }
 done
 
@@ -66,7 +66,7 @@ if $(tty) == /dev/tty1:
     ~/.automated_script.sh
     /usr/bin/rm -f /etc/os-release
     printf 'NAME="Gemmova"\nPRETTY_NAME="Gemmova"\nID=gemmova\nID_LIKE=arch\nBUILD_ID=rolling\n' > /etc/os-release
-    startx
+    startx > /tmp/startx.log 2>&1
 AKHIR
 # masuk otomatis di layar pertama (bawaan profil), lalu langsung ke desktop
 cat >> "$A/root/.zlogin" <<'AKHIR'
@@ -88,6 +88,17 @@ rm "$A/etc/systemd/system/multi-user.target.wants/pacman-init.service"
 printf '[Unit]\nDescription=Initialize the pacman keyring shortly after boot\n\n[Timer]\nOnActiveSec=10\nAccuracySec=1\n' > "$A/etc/systemd/system/pacman-init.timer"
 mkdir -p "$A/etc/systemd/system/timers.target.wants"
 ln -sf ../pacman-init.timer "$A/etc/systemd/system/timers.target.wants/pacman-init.timer"
+
+# ---- loading screen: hook initramfs + parameter kernel. Entri "with speech" tetap menampilkan teks.
+install -Dm755 out/gemmova-splash "$A/usr/local/bin/gemmova-splash"
+install -Dm644 initcpio/install/gemmova-splash "$A/etc/initcpio/install/gemmova-splash"
+install -Dm644 initcpio/hooks/gemmova-splash "$A/etc/initcpio/hooks/gemmova-splash"
+sed -i '/^HOOKS=/s/ udev / udev gemmova-splash /' "$A/etc/mkinitcpio.conf.d/archiso.conf"
+grep -q '^HOOKS=.*gemmova-splash' "$A/etc/mkinitcpio.conf.d/archiso.conf" || { echo "could not add the splash hook"; exit 1; }
+sed -i '/^file_permissions=(/a\  ["/usr/local/bin/gemmova-splash"]="0:0:755"' "$P/profiledef.sh"
+SENYAP="quiet splash loglevel=3 systemd.show_status=false rd.udev.log_level=3"
+sed -i "/^options /s/\$/ $SENYAP/" "$P/efiboot/loader/entries/01-archiso-linux.conf"
+sed -i "0,/^APPEND /s/^APPEND .*/& $SENYAP/" "$P/syslinux/archiso_sys-linux.cfg"
 
 # ---- nama
 echo gemmova > "$A/etc/hostname"
