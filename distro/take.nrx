@@ -4,6 +4,7 @@
 # take snapshot       simpan keadaan sistem sekarang (otomatis tiap pacman mengubah paket)
 # take snapshots      daftar snapshot
 # take rollback [id]  kembalikan sistem ke snapshot (bawaan: yang terbaru), /home tidak disentuh
+# take rescue <partisi> [id]  sama, dari USB live, kalau sistemnya tidak bisa nyala (mis. take rescue /dev/sda2)
 # take ...            selain itu diteruskan apa adanya ke pacman
 # Snapshot butuh akar btrfs dengan subvolume @ (dibuat oleh gemmova-install).
 #
@@ -156,15 +157,20 @@ func harusRoot()
     if trim(shText("id -u")) != "0"
         gagal("this needs root, try it with sudo")
 
+lock BOOTLUAR = "/run/gemmova-boot"        # partisi boot sistem yang sedang ditolong (take rescue)
+
 func lepasAtas()
+    shCode("umount " + BOOTLUAR + " 2>/dev/null")
     shCode("umount " + ATAS)
 
 func gagalLepas(pesan string)
     lepasAtas()
     gagal(pesan)
 
-func pasangAtas()
-    be dev = split(trim(shText("findmnt -no SOURCE /")), "[")[0]
+func akarSekarang() string
+    return split(trim(shText("findmnt -no SOURCE /")), "[")[0]
+
+func pasangAtas(dev string)
     if shCode("mkdir -p " + ATAS + " && mount -o subvolid=5 '" + dev + "' " + ATAS) != 0
         gagal("cannot open the btrfs top level")
     shCode("mkdir -p " + ATAS + "/snapshots")
@@ -185,7 +191,7 @@ func buatSnapshot()
         if fileExists("/boot/" + f)
             if shCode("mkdir -p /var/lib/gemmova/boot && { cmp -s /boot/" + f + " /var/lib/gemmova/boot/" + f + " || cp /boot/" + f + " /var/lib/gemmova/boot/" + f + "; }") != 0
                 gagal("cannot save the kernel, no snapshot taken")
-    pasangAtas()
+    pasangAtas(akarSekarang())
     be nama = trim(shText("date +%Y%m%d-%H%M%S"))
     if contains(semuaSnapshot(), nama)
         lepasAtas()
@@ -202,7 +208,7 @@ func daftarSnapshot()
     harusRoot()
     if not bisaSnapshot()
         gagal("no snapshots on this system (root is not btrfs @)")
-    pasangAtas()
+    pasangAtas(akarSekarang())
     be semua = semuaSnapshot()
     lepasAtas()
     if len(semua) == 0
@@ -219,11 +225,21 @@ func paket(perintah string) map string
             be hasil[k[0]] = k[1]
     return hasil
 
-func rollback(minta string)
+# luar kosong = sistem yang sedang jalan; kalau diisi partisi, yang ditolong sistem di partisi itu
+func rollback(minta string, luar string)
     harusRoot()
-    if not bisaSnapshot()
-        gagal("no snapshots on this system (root is not btrfs @)")
-    pasangAtas()
+    if luar == ""
+        if not bisaSnapshot()
+            gagal("no snapshots on this system (root is not btrfs @)")
+        pasangAtas(akarSekarang())
+    else
+        if not startsWith(luar, "/dev/") or contains(luar, "'") or shCode("test -b '" + luar + "'") != 0
+            gagal("not a partition: " + luar + " (see: lsblk -f)")
+        if trim(shText("lsblk -dno FSTYPE '" + luar + "'")) != "btrfs"
+            gagal("no Gemmova system on " + luar + " (see: lsblk -f)")
+        pasangAtas(luar)
+        if shCode("test -d " + ATAS + "/@") != 0
+            gagalLepas("no Gemmova system on " + luar)
     be semua = semuaSnapshot()
     if len(semua) == 0
         gagalLepas("no snapshots yet")
@@ -233,7 +249,19 @@ func rollback(minta string)
     if not contains(semua, nama)
         gagalLepas("no such snapshot: " + nama + " (see: sudo take snapshots)")
     be isi = ATAS + "/snapshots/" + nama
-    be kini = paket("pacman -Q")
+    be tanyaKini = "pacman -Q"
+    be boot = "/boot"
+    if luar != ""
+        print "Snapshots on " luar ":"
+        for s in semua
+            print "  " s
+        be tanyaKini = "pacman -Q --dbpath " + ATAS + "/@/var/lib/pacman 2>/dev/null"
+        # partisi boot sistem itu, dari fstab di snapshot; harus bisa dibuka sebelum ada yang diubah
+        be sumber = trim(shText("awk '$2 == \"/boot\" { print $1 }' " + isi + "/etc/fstab"))
+        be boot = BOOTLUAR
+        if sumber == "" or contains(sumber, "'") or shCode("mkdir -p " + BOOTLUAR + " && mount '" + sumber + "' " + BOOTLUAR) != 0
+            gagalLepas("cannot open its boot partition, nothing was changed")
+    be kini = paket(tanyaKini)
     be lama = paket("pacman -Q --dbpath " + isi + "/var/lib/pacman 2>/dev/null")
     if len(keys(lama)) == 0
         gagalLepas("cannot read the packages of that snapshot")
@@ -265,11 +293,11 @@ func rollback(minta string)
         gagalLepas("rollback failed, nothing was changed")
     # snapshot dibuat saat pacman sedang jalan, jadi kuncinya ikut tersimpan
     shCode("rm -f " + ATAS + "/@/var/lib/pacman/db.lck")
-    be kernel = shCode("test ! -d " + ATAS + "/@/var/lib/gemmova/boot || cp " + ATAS + "/@/var/lib/gemmova/boot/* /boot/")
+    be kernel = shCode("test ! -d " + ATAS + "/@/var/lib/gemmova/boot || cp " + ATAS + "/@/var/lib/gemmova/boot/* " + boot + "/")
     shCode("sync")
     lepasAtas()
     if kernel != 0
-        gagal("system rolled back but the old kernel could not be copied to /boot")
+        gagal("system rolled back but the old kernel could not be copied to the boot partition")
     print "Done. Reboot now, anything written before the reboot is lost."
 
 # ---- apply
@@ -435,7 +463,14 @@ else if len(a) >= 1 and a[0] == "rollback"
     be minta = ""
     if len(a) == 2
         be minta = a[1]
-    rollback(minta)
+    rollback(minta, "")
+else if len(a) >= 1 and a[0] == "rescue"
+    if len(a) < 2 or len(a) > 3
+        gagal("usage: take rescue <partition> [id]")
+    be minta = ""
+    if len(a) == 3
+        be minta = a[2]
+    rollback(minta, a[1])
 else if len(a) >= 1 and a[0] == "apply"
     if len(a) > 2
         gagal("usage: take apply [file]")

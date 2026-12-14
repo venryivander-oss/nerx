@@ -197,6 +197,7 @@ if zona == ""
     be zona = "UTC"
 if contains(zona, "'") or contains(zona, "..") or not fileExists("/usr/share/zoneinfo/" + zona)
     berhenti("unknown timezone, nothing was changed")
+be adaWindows = tanya("Is Windows also on this PC? [y/N] ") == "y"
 
 print "[1/5] preparing " disk
 if sisip
@@ -243,6 +244,9 @@ tulis("/etc/os-release", "NAME=\"Gemmova\"\nPRETTY_NAME=\"Gemmova\"\nID=gemmova\
 tulis("/etc/hostname", "gemmova\n")
 tulis("/etc/machine-id", "")
 jalan("ln -sf '/usr/share/zoneinfo/" + zona + "' /mnt/etc/localtime")
+# Windows menyimpan jam PC sebagai waktu lokal, bukan UTC; ikut caranya supaya jamnya tidak saling geser
+if adaWindows
+    tulis("/etc/adjtime", "0.0 0 0.0\n0\nLOCAL\n")
 jalan("genfstab -U /mnt > /mnt/etc/fstab")
 # subvolid menunjuk ke subvolume lama setelah rollback; cukup subvol=nama
 jalan("sed -i 's/subvolid=[0-9]*,//' /mnt/etc/fstab")
