@@ -45,6 +45,8 @@ install -Dm755 out/mova "$A/usr/local/bin/mova"
 install -Dm755 out/ezsh "$A/usr/local/bin/ezsh"
 # daftar shell resmi (chsh hanya mau yang tercatat); berkas ini menggantikan bawaan paket filesystem, jadi isinya lengkap
 printf '# Pathnames of valid login shells.\n# See shells(5) for details.\n\n/bin/sh\n/bin/bash\n/bin/rbash\n/usr/bin/sh\n/usr/bin/bash\n/usr/bin/rbash\n/usr/bin/systemd-home-fallback-shell\n/bin/zsh\n/usr/bin/zsh\n/usr/local/bin/ezsh\n' > "$A/etc/shells"
+# supaya script dengan #!/bin/ezsh jalan (/bin = /usr/bin)
+mkdir -p "$A/usr/bin" && ln -sf ../local/bin/ezsh "$A/usr/bin/ezsh"
 install -Dm755 out/gemmova-install "$A/usr/local/bin/gemmova-install"
 cp -r mova "$A/etc/mova"
 install -Dm755 out/nerx-linux "$A/usr/local/lib/nerx/nerx"
