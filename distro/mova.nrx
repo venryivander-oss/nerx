@@ -156,7 +156,9 @@ func tulisStatus()
 
 # ---- menyalakan sistem
 func pasang(jenis string, tujuan string)
-    if fileExists("/proc/self/mounts") and contains(readFile("/proc/self/mounts"), " " + tujuan + " ")
+    # jangan baca /proc/self/mounts pakai readFile: ukurannya 0, hasilnya kosong, dan /run dari
+    # initramfs jadi tertimpa
+    if shCode("mountpoint -q " + tujuan) == 0
         return
     mkdir(tujuan)
     callp(libc("mount"), cstr(jenis), cstr(tujuan), cstr(jenis), 0, 0)

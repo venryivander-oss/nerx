@@ -1,18 +1,16 @@
 # gemmova-splash: layar loading Gemmova, digambar langsung ke framebuffer (/dev/fb0).
 #   gemmova-splash        jalan sampai desktop mengambil layar, disuruh berhenti, atau 90 detik
 #   gemmova-splash quit   hentikan (dipakai sebelum prompt login teks)
-# Dinyalakan dari initramfs (hook gemmova-splash). switch_root memindahkan /run dan /dev, jadi keduanya
-# dibuka sekali di awal dan dipakai lewat openat.
+# Dinyalakan dari initramfs (hook gemmova-splash). switch_root memindahkan /dev, jadi dibuka sekali di
+# awal dan dipakai lewat openat.
 
 lib nrx_os
-lib nrx_crudfile
 
 func libc(nama string) int
     return dllFn("libc.so.6", nama)
 
 be prim list int                     # huruf: jenis, a, b, c, d (dalam 1/100 satuan desain)
 be bidang list int                    # sisi permata: 6 angka titik (1/100 satuan desain) + 1 jumlah titik
-be runfd = 0
 be devfd = 0
 be sc = 100                           # piksel per satuan desain, persen
 be lebar = 0                          # kotak gambar, piksel
@@ -208,13 +206,6 @@ func buka(dirfd int, nama string, mode int) int
 func tutup(fd int)
     sysCall(3, fd, 0, 0, 0, 0, 0)
 
-func ada(nama string) bool
-    be fd = buka(runfd, nama, 0)
-    if fd < 0
-        return false
-    tutup(fd)
-    return true
-
 func keKonsol(teks string)
     be fd = buka(devfd, "tty1", 1)
     if fd >= 0
@@ -235,13 +226,9 @@ func dipakaiDesktop() bool
     return hasil
 
 func jalan()
-    be runfd = buka(-100, "/run", 65536)
-    be devfd = buka(-100, "/dev", 65536)
-    if runfd < 0 or devfd < 0 or ada("gemmova-splash.stop")
+    bukaDev()
+    if devfd < 0
         return
-    be fdp = buka(runfd, "gemmova-splash.pid", 577)
-    if fdp >= 0
-        tutup(fdp)
     bentuk()
 
     be info = alloc(256)                      # fb_var_screeninfo dan fb_fix_screeninfo
@@ -252,8 +239,9 @@ func jalan()
     be xres = 0
     be yres = 0
     be ulang = 0                             # hitungan menuju hapus seluruh layar berikutnya
+    be mulai = sysCall(201, 0, 0, 0, 0, 0, 0)      # detik; di PC lambat satu frame bisa lama
     for f in range(2700)
-        if ada("gemmova-splash.stop") or dipakaiDesktop()
+        if dipakaiDesktop() or sysCall(201, 0, 0, 0, 0, 0, 0) - mulai > 90
             break
         # dibuka ulang tiap frame: driver GPU mengganti framebuffer di tengah boot
         be fb = buka(devfd, "fb0", 2)
@@ -310,17 +298,26 @@ func jalan()
         tutup(fb)
         callp(libc("usleep"), 33000)
 
-    # layar milik desktop: biarkan; selain itu kembalikan ke konsol teks
+    bereskan()
+
+func bukaDev()
+    be devfd = buka(-100, "/dev", 65536)
+
+# layar milik desktop: biarkan; selain itu kembalikan ke konsol teks
+func bereskan()
     if not dipakaiDesktop()
         keKonsol(chr(27) + "[2J" + chr(27) + "[H" + chr(27) + "[?25h")
-    sysCall(263, runfd, cstr("gemmova-splash.pid"), 0, 0, 0, 0)
 
+# prosesnya dicari lewat nama lalu dibunuh: tidak bergantung pada file penanda di /run, yang di PC asli
+# ternyata tidak terbaca dan membuat prompt login terus tertimpa
 func hentikan()
-    writeFile("/run/gemmova-splash.stop", "")
-    for i in range(40)
-        if not fileExists("/run/gemmova-splash.pid")
-            return
-        callp(libc("usleep"), 50000)
+    be aku = "" + sysCall(39, 0, 0, 0, 0, 0, 0)
+    for p in split(trim(shText("pidof gemmova-splash")))
+        if p != aku
+            sysCall(62, int(p), 9, 0, 0, 0, 0)
+    callp(libc("usleep"), 100000)
+    bukaDev()
+    bereskan()
 
 func utama()
     be sp = _gget(18)

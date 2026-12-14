@@ -48,6 +48,11 @@ printf '# Pathnames of valid login shells.\n# See shells(5) for details.\n\n/bin
 # supaya script dengan #!/bin/ezsh jalan (/bin = /usr/bin)
 mkdir -p "$A/usr/bin" && ln -sf ../local/bin/ezsh "$A/usr/bin/ezsh"
 install -Dm755 out/gemmova-install "$A/usr/local/bin/gemmova-install"
+# di bawah mova, reboot dan poweroff milik systemd menolak: teruskan ke mova
+for c in reboot poweroff; do
+    printf '#!/bin/sh\n[ "$(cat /proc/1/comm)" = mova ] && exec mova %s\nexec /usr/bin/%s "$@"\n' $c $c > "$A/usr/local/bin/$c"
+    sed -i "/^file_permissions=(/a\\  [\"/usr/local/bin/$c\"]=\"0:0:755\"" "$P/profiledef.sh"
+done
 cp -r mova "$A/etc/mova"
 install -Dm755 out/nerx-linux "$A/usr/local/lib/nerx/nerx"
 cp ../src/prelude.nrx ../src/pustaka.nrx "$A/usr/local/lib/nerx/"

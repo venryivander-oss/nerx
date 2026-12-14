@@ -336,6 +336,9 @@ jalan("sync && umount -R /mnt")
 print ""
 if tanpaMenu
     print "Gemmova is installed, but it could not be added to the firmware boot menu (see /tmp/efibootmgr.log)."
-    print "Add a boot entry for EFI/Gemmova/systemd-bootx64.efi on " esp " from the firmware setup."
+    if formatEsp
+        print "This firmware does not let Linux add the entry. In the firmware setup, put this disk in the boot priority."
+    else
+        print "Add a boot entry for EFI/Gemmova/systemd-bootx64.efi on " esp " from the firmware setup."
 else
     print "Done. Remove the ISO and type: reboot"
