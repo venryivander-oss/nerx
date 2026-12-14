@@ -56,7 +56,18 @@ printf '#!/bin/sh\nexec /usr/local/lib/nerx/nerx "$@"\n' > "$A/usr/local/bin/ner
 # contoh untuk take apply
 mkdir -p "$A/etc/gemmova"
 printf '# take apply\nbe packages list string\n# add(packages, "firefox")\n' > "$A/etc/gemmova/system.nrx"
-printf 'xterm -bg "#1e1e2e" -fg "#cdd6f4" -cr "#b4befe" -fa Monospace -fs 11 -b 12 -e sh -c "echo To install Gemmova, type: gemmova-install; exec zsh" &\nexec nwm\n' > "$A/root/.xinitrc"
+printf 'xterm -bg "#1e1e2e" -fg "#cdd6f4" -cr "#b4befe" -fa Monospace -fs 11 -b 12 -e sh -c "echo To install Gemmova, type: gemmova-install; exec ezsh" &\nexec nwm\n' > "$A/root/.xinitrc"
+# ezsh shell bawaan: root live memakainya, dan ~/.ezprofile-nya menyalakan desktop di layar pertama
+sed -i 's#^\(root:.*:\)/usr/bin/zsh$#\1/usr/local/bin/ezsh#' "$A/etc/passwd"
+grep -q '^root:.*:/usr/local/bin/ezsh$' "$A/etc/passwd" || { echo "could not set ezsh as the root shell"; exit 1; }
+cat > "$A/root/.ezprofile" <<'AKHIR'
+# Gemmova: layar pertama langsung ke desktop
+if $(tty) == /dev/tty1:
+    ~/.automated_script.sh
+    /usr/bin/rm -f /etc/os-release
+    printf 'NAME="Gemmova"\nPRETTY_NAME="Gemmova"\nID=gemmova\nID_LIKE=arch\nBUILD_ID=rolling\n' > /etc/os-release
+    startx
+AKHIR
 # masuk otomatis di layar pertama (bawaan profil), lalu langsung ke desktop
 cat >> "$A/root/.zlogin" <<'AKHIR'
 

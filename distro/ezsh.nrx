@@ -129,7 +129,7 @@ func muatBisu()
                 add(bisu, trim(b))
 
 func ingatkan(topik string, utama string, tengah string, akhir string)
-    if ingatDiam or not ingatAktif or contains(bisu, topik)
+    if ingatDiam or not ingatAktif or contains(bisu, topik) or contains(bisu, "all")
         return
     be teks = "ezsh: " + utama + "\n"
     if tengah != ""
@@ -140,7 +140,7 @@ func ingatkan(topik string, utama string, tengah string, akhir string)
         be teks += "    " + akhir + "\n"
     tulisGalat(teks)
 
-# ezsh reminder off|on TOPIK, ezsh reminder list
+# reminder off|on [TOPIK], reminder TOPIK off|on, reminder list (juga: ezsh reminder ...). Tanpa TOPIK = semua.
 func perintahReminder(arg list string) int
     muatBisu()
     if len(arg) == 1 and arg[0] == "list"
@@ -149,25 +149,72 @@ func perintahReminder(arg list string) int
         for t in bisu
             write(t + "\n")
         return 0
-    if len(arg) == 2 and (arg[0] == "off" or arg[0] == "on") and topikSah(arg[1])
+    be aksi = ""
+    be topik = "all"
+    if len(arg) == 1 and (arg[0] == "off" or arg[0] == "on")
+        be aksi = arg[0]
+    else if len(arg) == 2 and (arg[0] == "off" or arg[0] == "on")
+        be aksi = arg[0]
+        be topik = arg[1]
+    else if len(arg) == 2 and (arg[1] == "off" or arg[1] == "on")
+        be aksi = arg[1]
+        be topik = arg[0]
+    if aksi != "" and topikSah(topik)
         be baru list string
-        for t in bisu
-            if t != arg[1]
-                add(baru, t)
-        if arg[0] == "off"
-            add(baru, arg[1])
+        # "reminder on" tanpa topik menyalakan semuanya lagi
+        if not (aksi == "on" and topik == "all")
+            for t in bisu
+                if t != topik
+                    add(baru, t)
+        if aksi == "off"
+            add(baru, topik)
         be teks = ""
         for t in baru
             be teks += t + "\n"
         buatDir(dirData())
         writeFile(dirData() + "/muted", teks)
-        if arg[0] == "off"
-            write("reminder " + arg[1] + " is hidden\n")
+        be apa = "reminder " + topik + " is "
+        if topik == "all"
+            be apa = "all reminders are "
+        if aksi == "off"
+            write(apa + "hidden\n")
         else
-            write("reminder " + arg[1] + " is shown\n")
+            write(apa + "shown\n")
+            if contains(baru, "all")
+                write("all reminders are still off, run \"reminder on\" to show them\n")
         return 0
-    kesalahan("usage: ezsh reminder off TOPIC | ezsh reminder on TOPIC | ezsh reminder list")
+    kesalahan("usage: reminder off|on [TOPIC] | reminder list")
     return 2
+
+func ingatkanShellBawaan()
+    if fileExists("/etc/mova/boot") and not cfgBashCmd
+        ingatkan("defaultsh", "ezsh is default in Gemmova. change the config \"add_bash_commands\" to true if you also want to use bash.", "", "run \"reminder defaultsh off\" or \"reminder off\" to hide this.")
+
+# login shell: /etc/profile (PATH dan kawan-kawan) dibaca lewat bash, hasilnya diambil
+func muatProfil()
+    buatDir(dirData())
+    be berkasKeadaan = jalurKeadaan()
+    be vars["__EZSH_OUT"] = berkasKeadaan
+    be kata list string
+    add(kata, "bash")
+    add(kata, "-l")
+    add(kata, "-c")
+    add(kata, "{ pwd; env -0 | tr \"\\0\" \"\\036\"; } > \"$__EZSH_OUT\"")
+    jalankanTunggu(kata)
+    be vars["__EZSH_OUT"] = TOMB
+    serapKeadaan(berkasKeadaan, false)
+    callp(libc("unlink"), cstr(berkasKeadaan))
+
+# opsi gaya sh yang diterima: -l --login -i -c, boleh digabung (-lc)
+func opsiShell(s string) bool
+    if s == "--login"
+        return true
+    if len(s) < 2 or not startsWith(s, "-")
+        return false
+    for i in range(len(s) - 1)
+        if not contains("lic", substr(s, i + 1, 1))
+            return false
+    return true
 
 # ---- config: ~/.ezshrc, baris "kunci = nilai", # komentar
 func buangKomentar(b string) string
@@ -1261,6 +1308,8 @@ func jalankanBawaan(a list string) int
         return perintahRm(arg)
     if nama == "undo"
         return perintahUndo(arg)
+    if nama == "reminder"
+        return perintahReminder(arg)
     if contains(fungsiIsi, nama)
         return jalankanFungsi(nama, arg)
     if nama == "pass"
@@ -1810,7 +1859,7 @@ func pemisahKata(h string) bool
     return h == " " or h == "|" or h == ";" or h == "&" or h == "<" or h == ">"
 
 func namaBawaan() list string
-    return split("cd exit export unset pwd echo help history rm undo break continue return pass alias unalias read type source .")
+    return split("cd exit export unset pwd echo help history rm undo break continue return pass alias unalias read type source . reminder")
 
 func lebihKecil(a string, b string) bool
     be n = len(a)
@@ -2721,9 +2770,10 @@ func tampakBash(s string) bool
     if len(kepalaBlok(s)) > 0
         return false
     be w = kataDepan(s)
-    if contains(split("case function select until if while for elif"), w) and (len(s) == len(w) or substr(s, len(w), 1) == " ")
+    # juga bawaan bash yang bukan program (set, exec, ...)
+    if contains(split("case function select until if while for elif set exec eval trap shift umask ulimit local declare readonly shopt let command"), w) and (len(s) == len(w) or substr(s, len(w), 1) == " ")
         return true
-    if startsWith(s, "[[") or startsWith(s, "((") or s == "{"
+    if startsWith(s, "(") or startsWith(s, "{ ") or startsWith(s, "[[") or s == "{"
         return true
     if contains(s, "()") and substr(s, len(s) - 1, 1) == "{"
         return true
@@ -2977,6 +3027,9 @@ func prompt(pengguna string, host string) string
     if rumah != "" and (dir == rumah or startsWith(dir, rumah + "/"))
         be dir = "~" + slice(dir, len(rumah))
     # nomor perintah yang akan diketik; merah kalau perintah sebelumnya gagal
+    # sesi ezsh lain memakai penghitung yang sama, jadi baca lagi dari berkasnya
+    if bacaHitung() > nomorAkhir
+        be nomorAkhir = bacaHitung()
     be nomor = str(nomorAkhir + 1)
     if status != 0
         be nomor = esc + "[31m" + nomor + esc + "[0m"
@@ -3035,27 +3088,42 @@ func utama()
         for i in range(argc - 1)
             add(argTrash, fromC(peek64(sp, 16 + 8 * i)))
         exit(perintahTrash(argTrash))
-    if argc >= 3 and fromC(peek64(sp, 16)) == "-c"
-        be ingatDiam = true
-        muatConfig()
-        for i in range(argc - 3)
-            add(posisi, fromC(peek64(sp, 32 + 8 * i)))
-        be isiC = split(fromC(peek64(sp, 24)), "\n")
-        jalankanSumber(isiC)
-        exit(status)
-    if argc >= 2
-        be berkas = fromC(peek64(sp, 16))
-        if berkas == "-c"
+    be loginKah = startsWith(fromC(peek64(sp, 8)), "-")
+    be pakaiC = false
+    be letakArg = 1
+    loop letakArg < argc and opsiShell(fromC(peek64(sp, 8 + 8 * letakArg)))
+        be opsi = fromC(peek64(sp, 8 + 8 * letakArg))
+        if contains(opsi, "l")
+            be loginKah = true
+        if contains(opsi, "c")
+            be pakaiC = true
+        be letakArg += 1
+    if pakaiC
+        if letakArg >= argc
             kesalahan("usage: ezsh -c 'command'")
             exit(2)
+        be ingatDiam = true
+        muatConfig()
+        # -c dipakai program lain lewat $SHELL, jadi sintaks bash harus tetap jalan
+        be cfgBashSyn = true
+        be cfgBashCmd = true
+        if loginKah
+            muatProfil()
+        for i in range(argc - letakArg - 1)
+            add(posisi, fromC(peek64(sp, 16 + 8 * (letakArg + i))))
+        be isiC = split(fromC(peek64(sp, 8 + 8 * letakArg)), "\n")
+        jalankanSumber(isiC)
+        exit(status)
+    if letakArg < argc
+        be berkas = fromC(peek64(sp, 8 + 8 * letakArg))
         if not fileExists(berkas)
             kesalahan("no such file: " + berkas)
             exit(127)
         be ingatDiam = true
         muatConfig()
         be namaSkrip = berkas
-        for i in range(argc - 2)
-            add(posisi, fromC(peek64(sp, 24 + 8 * i)))
+        for i in range(argc - letakArg - 1)
+            add(posisi, fromC(peek64(sp, 16 + 8 * (letakArg + i))))
         be isiSkrip = readLines(berkas)
         # script bash/sh: serahkan seluruhnya ke bash
         if len(isiSkrip) > 0 and startsWith(isiSkrip[0], "#!") and not contains(isiSkrip[0], "ezsh") and contains(isiSkrip[0], "sh")
@@ -3069,8 +3137,6 @@ func utama()
         exit(status)
 
     be interaktif = callp(libc("isatty"), 0) == 1
-    be modeInter = interaktif
-    be tampilPreview = interaktif
     be pengguna = ambilVar("USER")
     if pengguna == ""
         be pengguna = trim(shText("id -un"))
@@ -3078,14 +3144,25 @@ func utama()
     if fileExists("/etc/hostname")
         be host = trim(readFile("/etc/hostname"))
     if interaktif
-        # Ctrl+C dan Ctrl+\ dan Ctrl+Z menghentikan program yang jalan, bukan shell-nya
-        callp(libc("signal"), 2, 1)
-        callp(libc("signal"), 3, 1)
-        callp(libc("signal"), 20, 1)
         buatDir(dirData())
         muatBisu()
         muatConfig()
         muatNomor()
+    # login shell: lingkungan sistem, lalu ~/.ezprofile (di Gemmova: menyalakan desktop di tty1). Ini sebelum
+    # sinyal diabaikan, supaya desktop tidak mewarisinya.
+    if loginKah
+        muatProfil()
+        be berkasProfil = ambilVar("HOME") + "/.ezprofile"
+        if fileExists(berkasProfil)
+            jalankanSumber(readLines(berkasProfil))
+    if interaktif
+        # Ctrl+C dan Ctrl+\ dan Ctrl+Z menghentikan program yang jalan, bukan shell-nya
+        callp(libc("signal"), 2, 1)
+        callp(libc("signal"), 3, 1)
+        callp(libc("signal"), 20, 1)
+        be modeInter = true
+        be tampilPreview = true
+        ingatkanShellBawaan()
         bersihTrash(false)
         ingatkanTrash()
         if cfgBashrc

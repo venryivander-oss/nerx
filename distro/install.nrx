@@ -236,7 +236,7 @@ for s in split("ModemManager choose-mirror hv_fcopy_daemon hv_kvp_daemon hv_vss_
 buang("/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service /etc/systemd/system/sockets.target.wants/pcscd.socket")
 buang("/etc/systemd/system/ldconfig.service /etc/systemd/system/sysinit.target.wants/systemd-time-wait-sync.service")
 buang("/etc/ssh/sshd_config.d/10-archiso.conf /etc/systemd/journald.conf.d/volatile-storage.conf /etc/systemd/logind.conf.d/do-not-suspend.conf")
-buang("/etc/systemd/system-generators/systemd-gpt-auto-generator /etc/motd /root/.automated_script.sh /root/.zlogin /root/.xinitrc")
+buang("/etc/systemd/system-generators/systemd-gpt-auto-generator /etc/motd /root/.automated_script.sh /root/.zlogin /root/.ezprofile /root/.xinitrc")
 buang("/usr/local/bin/choose-mirror /usr/local/bin/Installation_guide /usr/local/bin/livecd-sound /usr/local/share/livecd-sound /usr/local/bin/gemmova-install")
 
 jalan("rm -f /mnt/etc/os-release")
@@ -264,7 +264,7 @@ jalan("arch-chroot /mnt mkinitcpio -P >/tmp/mkinitcpio.log 2>&1")
 jalan("arch-chroot /mnt sh -c 'pacman-key --init && pacman-key --populate archlinux' >/tmp/keyring.log 2>&1")
 
 print "[4/5] creating the user " nama
-jalan("arch-chroot /mnt useradd -m -G wheel -s /usr/bin/zsh " + nama)
+jalan("arch-chroot /mnt useradd -m -G wheel -s /usr/local/bin/ezsh " + nama)
 pasangSandi(nama, sandi)
 jalan("arch-chroot /mnt passwd -l root >/dev/null")
 tulis("/etc/sudoers.d/wheel", "%wheel ALL=(ALL:ALL) ALL\n")
@@ -272,6 +272,7 @@ jalan("chmod 440 /mnt/etc/sudoers.d/wheel")
 be rumah = "/home/" + nama
 tulis(rumah + "/.zshrc", "PROMPT='%n@%m %~ %# '\n")
 tulis(rumah + "/.zprofile", "# start the desktop on the first screen\nif [ \"$(tty)\" = /dev/tty1 ]; then\n    startx\nfi\n")
+tulis(rumah + "/.ezprofile", "# start the desktop on the first screen\nif $(tty) == /dev/tty1:\n    startx\n")
 tulis(rumah + "/.xinitrc", "xterm -bg \"#1e1e2e\" -fg \"#cdd6f4\" -cr \"#b4befe\" -fa Monospace -fs 11 -b 12 &\nexec nwm\n")
 jalan("arch-chroot /mnt chown -R " + nama + ":" + nama + " " + rumah)
 if otomatis
