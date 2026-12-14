@@ -63,7 +63,9 @@ func isiPartisi(bagian string) string
     return trim(shText("blkid -p -s TYPE -o value " + bagian + " 2>/dev/null"))
 
 func partisiEfi(bagian string) bool
-    return trim(shText("lsblk -dnro PARTTYPE " + bagian)) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+    # GPT memakai GUID, disk MBR lama memakai 0xef
+    be jenis = trim(shText("lsblk -dnro PARTTYPE " + bagian))
+    return jenis == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" or jenis == "0xef"
 
 # partisi-partisi di disk (tanpa disknya sendiri)
 func daftarPartisi(target string) list string
@@ -117,6 +119,7 @@ be disk = pilihDisk()
 be esp = partisi(disk, "1")
 be akar = partisi(disk, "2")
 be formatEsp = true
+be bootLama = ""                      # isi /boot Linux lama (disk MBR) yang akan diformat jadi partisi boot
 be sisip = false
 print ""
 print "  1) choose the partitions yourself (opens cfdisk, other partitions are kept)"
@@ -131,6 +134,10 @@ if sisip
     print "cfdisk opens next. Gemmova needs two partitions:"
     print "  boot:   type \"EFI System\". Use the one you already have, or make a new one of 500M."
     print "  system: type \"Linux filesystem\", 10 GB or more."
+    be mbr = trim(shText("lsblk -dnro PTTYPE " + disk)) == "dos"
+    if mbr
+        print "This is an old-style (MBR) disk: the boot type is called \"EFI (FAT-12/16/32)\" here."
+        print "An old Linux /boot partition can be reused: change its type to that, its files are erased."
     print "Make them in \"Free space\", then choose Write, then Quit."
     print "Write changes the disk right away: do not delete or resize partitions you want to keep."
     tanya("Press Enter to open cfdisk ")
@@ -153,7 +160,12 @@ if sisip
         if bebasEsp(esp) < 64000000
             berhenti(esp + " has less than 64 MB free, make a new 500M EFI partition instead; nothing was formatted")
     else if isiEsp != ""
-        berhenti(esp + " holds " + isiEsp + " data, nothing was formatted")
+        # di disk MBR tidak ada partisi EFI bawaan: /boot Linux lama (ext, kecil) yang jenisnya sudah
+        # diganti jadi EFI boleh dipakai, dengan peringatan isinya hilang
+        if mbr and startsWith(isiEsp, "ext") and int(trim(shText("lsblk -dnbo SIZE " + esp))) <= 4294967296
+            be bootLama = isiEsp
+        else
+            berhenti(esp + " holds " + isiEsp + " data, nothing was formatted")
     be akar = tanya("System partition: ")
     if not contains(bagian, akar) or akar == esp or partisiEfi(akar)
         berhenti("choose another partition on " + disk + " for the system, nothing was formatted")
@@ -168,7 +180,10 @@ if sisip
     else
         print "  " akar "  will be formatted for the system. Its " isiAkar " data will be LOST."
     if formatEsp
-        print "  " esp "  is empty and will be formatted as the boot partition."
+        if bootLama == ""
+            print "  " esp "  is empty and will be formatted as the boot partition."
+        else
+            print "  " esp "  will be formatted as the boot partition. Its " bootLama " data (old Linux /boot) will be LOST."
         print "  Systems that boot from another EFI partition (Windows) will not be in Gemmova's menu;"
         print "  start them from the boot menu key of this PC."
     else
@@ -203,6 +218,7 @@ print "[1/5] preparing " disk
 if sisip
     # hanya partisi yang dipilih yang diformat; partisi EFI hanya kalau masih kosong
     if formatEsp
+        jalan("wipefs -af " + esp + " >/dev/null")
         jalan("mkfs.fat -F32 " + esp + " >/dev/null")
     jalan("mkfs.btrfs -qf " + akar)
 else
@@ -297,6 +313,9 @@ if sisip
     # folder sendiri dan tambah entri di menu firmware. loader.conf yang sudah ada tidak ditimpa.
     jalan("mkdir -p /mnt/boot/EFI/Gemmova /mnt/boot/loader/entries")
     jalan("cp /mnt/usr/lib/systemd/boot/efi/systemd-bootx64.efi /mnt/boot/EFI/Gemmova/systemd-bootx64.efi")
+    # partisi boot yang baru diformat milik Gemmova sendiri: tambah jalur cadangan yang dikenali semua firmware
+    if formatEsp
+        jalan("mkdir -p /mnt/boot/EFI/BOOT && cp /mnt/boot/EFI/Gemmova/systemd-bootx64.efi /mnt/boot/EFI/BOOT/BOOTX64.EFI")
     if not fileExists("/mnt/boot/loader/loader.conf")
         tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 4\n")
 else
