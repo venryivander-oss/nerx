@@ -8,9 +8,14 @@
 #       Bawaan: cd exit export unset pwd echo help.
 # Interaktif (fase A): config di ~/.ezshrc (kunci = nilai, # komentar), reminder yang bisa dimatikan
 #   (ezsh reminder off|on TOPIK, ezsh reminder list), history bernomor permanen di ~/.local/share/ezsh
-#   (history, history clear, history --remove N, history KATA), prompt html (bawaan), minimal, classic.
-# Belum (tahap berikutnya): edit baris (panah, Tab), wildcard (*), job control (& fg bg), if/for/fungsi, alias,
-#   trash + undo + preview, typo_fix, sintaks bash. Kunci config buat itu sudah dibaca dan divalidasi tapi belum berefek.
+#   (history, history undoable, history clear, history --remove N, history KATA), prompt html (bawaan), minimal, classic.
+# Fase B: rm selalu ke trash (~/.local/share/ezsh/trash, dibuang sesudah 30 hari, ezsh trash, ezsh clear trash);
+#   rm -p / rm -rfp menghapus sungguhan. undo [N] membalikkan rm, mv, cp (dicatat di ~/.local/share/ezsh/undo).
+#   preview (dangerous-only, always, never) menampilkan apa yang akan terjadi dan bertanya y/N, hanya saat interaktif.
+# Fase C: edit baris (panah, Home/End, Delete, Ctrl+A E B F U K W L C D, Ctrl+panah per kata, panah atas/bawah
+#   = history), Tab melengkapi perintah dan nama file, typo_fix (ask, auto, off) untuk perintah yang salah ketik.
+# Belum (tahap berikutnya): wildcard (*), job control (& fg bg), if/for/fungsi, alias, sintaks bash.
+#   Kunci config buat itu sudah dibaca dan divalidasi tapi belum berefek.
 # Semua variabel ikut diekspor ke program yang dijalankan. $VAR yang berisi spasi tidak dipecah (seperti zsh).
 # Skrip sistem tetap pakai /bin/sh; ezsh bukan pengganti sh.
 
@@ -41,6 +46,9 @@ be cfgBashCmd = false
 be cfgBashSyn = false
 be cfgBashrc = false
 be nomorAkhir = 0                      # nomor perintah terakhir di history
+be nomorBuang = 0                      # pencacah id item trash dalam satu proses
+be modeInter = false                   # sesi interaktif: undo dicatat
+be tampilPreview = false               # sesi interaktif: preview boleh bertanya
 
 func libc(nama string) int
     return dllFn("libc.so.6", nama)
@@ -326,9 +334,14 @@ func riwayat(arg list string) int
         return 0
     be terpilih list string
     be lebar = 0
+    be hanyaUndo = len(arg) == 1 and arg[0] == "undoable"
+    be bisaUndo list string
+    if hanyaUndo and fileExists(dirData() + "/undo")
+        for u in readLines(dirData() + "/undo")
+            add(bisaUndo, split(u, "\t")[0])
     if fileExists(f)
         for b in readLines(f)
-            if nomorBaris(b) >= 0 and cocok(perintahBaris(b), arg)
+            if nomorBaris(b) >= 0 and ((hanyaUndo and contains(bisaUndo, str(nomorBaris(b)))) or (not hanyaUndo and cocok(perintahBaris(b), arg)))
                 add(terpilih, b)
                 if indexOf(b, " ") > lebar
                     be lebar = indexOf(b, " ")
@@ -602,9 +615,525 @@ func uraikan(tahap string) list string
         add(hasil, w)
     return hasil
 
+# ---- fase B: berkas, trash, undo, preview
+func lstatBuf(path string) int
+    be buf = alloc(160)
+    if s32(callp(libc("lstat"), cstr(path), buf)) != 0
+        free(buf)
+        return 0
+    return buf
+
+func ada(path string) bool
+    be buf = lstatBuf(path)
+    if buf == 0
+        return false
+    free(buf)
+    return true
+
+func adaDir(path string) bool
+    be buf = lstatBuf(path)
+    if buf == 0
+        return false
+    be mode = peek(buf, 24, "int")
+    free(buf)
+    return idiv(mode, 4096) % 16 == 4
+
+func ukuranBerkas(path string) int
+    be buf = lstatBuf(path)
+    if buf == 0
+        return 0
+    be n = peek64(buf, 48)
+    free(buf)
+    return n
+
+func bersihSlash(path string) string
+    be r = path
+    loop len(r) > 1 and substr(r, len(r) - 1, 1) == "/"
+        be r = substr(r, 0, len(r) - 1)
+    return r
+
+func namaDari(path string) string
+    be bagian = split(bersihSlash(path), "/")
+    return bagian[len(bagian) - 1]
+
+func dirDari(path string) string
+    be r = bersihSlash(path)
+    be k = len(r) - len(namaDari(r)) - 1
+    if k < 0
+        return "."
+    if k == 0
+        return "/"
+    return substr(r, 0, k)
+
+func mutlak(path string) string
+    be r = bersihSlash(path)
+    if startsWith(r, "/")
+        return r
+    be dasar = cwd()
+    if dasar == "/"
+        be dasar = ""
+    if r == "."
+        return cwd()
+    if startsWith(r, "./")
+        be r = slice(r, 2)
+    return dasar + "/" + r
+
+func sekarang() int
+    return callp(libc("time"), 0)
+
+# nama-nama isi sebuah direktori (tanpa . dan ..)
+func isiDir(path string) list string
+    be hasil list string
+    be d = callp(libc("opendir"), cstr(path))
+    if d == 0
+        return hasil
+    loop true
+        be ent = callp(libc("readdir"), d)
+        if ent == 0
+            break
+        be nm = fromC(ent + 19)
+        if nm != "." and nm != ".."
+            add(hasil, nm)
+    callp(libc("closedir"), d)
+    return hasil
+
+# jalankan program (kata[0] dicari di PATH), tunggu, kembalikan kode keluarnya
+func jalankanTunggu(kata list string) int
+    be jalur = cariProgram(kata[0])
+    if jalur == ""
+        kesalahan("command not found: " + kata[0])
+        return 127
+    be argv = alloc(8 * (len(kata) + 1))
+    for i in range(len(kata))
+        poke64(argv, 8 * i, cstr(kata[i]))
+    poke64(argv, 8 * len(kata), 0)
+    be pid = s32(callp(libc("fork")))
+    if pid == 0
+        callp(libc("signal"), 2, 0)
+        callp(libc("signal"), 3, 0)
+        callp(libc("execve"), cstr(jalur), argv, bangunEnv(""))
+        callp(libc("_exit"), 126)
+    callp(libc("waitpid"), pid, st, 0)
+    free(argv)
+    return kodeKeluar(peek(st, 0, "int"))
+
+func hapusKeras(jalur string) int
+    be kata list string
+    add(kata, "rm")
+    add(kata, "-rf")
+    add(kata, "--")
+    add(kata, jalur)
+    return jalankanTunggu(kata)
+
+func pindah(dari string, tujuan string) bool
+    if s32(callp(libc("rename"), cstr(dari), cstr(tujuan))) == 0
+        return true
+    # beda filesystem: biar mv yang mengerjakan
+    be kata list string
+    add(kata, "mv")
+    add(kata, "--")
+    add(kata, dari)
+    add(kata, tujuan)
+    return jalankanTunggu(kata) == 0
+
+func dirTrash() string
+    return dirData() + "/trash"
+
+# pindahkan ke trash; kembalikan id, atau "" kalau gagal
+func buangKeTrash(path string) string
+    be nomorBuang = nomorBuang + 1
+    be id = str(sekarang()) + "-" + str(s32(callp(libc("getpid")))) + "-" + str(nomorBuang)
+    be d = dirTrash() + "/" + id
+    buatDir(d)
+    if not pindah(path, d + "/data")
+        callp(libc("rmdir"), cstr(d))
+        return ""
+    writeFile(d + "/orig", mutlak(path))
+    writeFile(d + "/time", str(sekarang()))
+    return id
+
+func pulihTrash(id string, asal string) bool
+    be d = dirTrash() + "/" + id
+    if not ada(d + "/data")
+        kesalahan("undo: " + asal + " is no longer in the trash (it was removed)")
+        return false
+    if ada(asal)
+        kesalahan("undo: " + asal + " already exists, not overwriting it")
+        return false
+    buatDir(dirDari(asal))
+    if not pindah(d + "/data", asal)
+        kesalahan("undo: could not restore " + asal)
+        return false
+    callp(libc("unlink"), cstr(d + "/orig"))
+    callp(libc("unlink"), cstr(d + "/time"))
+    callp(libc("rmdir"), cstr(d))
+    return true
+
+func umurItem(id string) int
+    be f = dirTrash() + "/" + id + "/time"
+    if fileExists(f) and semuaAngka(trim(readFile(f)))
+        return sekarang() - int(trim(readFile(f)))
+    return 0
+
+# hapus item trash yang lewat 30 hari (atau semuanya); kembalikan jumlah yang dihapus
+func bersihTrash(semua bool) int
+    be jml = 0
+    for id in isiDir(dirTrash())
+        if semua or umurItem(id) > 30 * 86400
+            hapusKeras(dirTrash() + "/" + id)
+            be jml += 1
+    return jml
+
+func ingatkanTrash()
+    be jml = 0
+    be paling = 99
+    for id in isiDir(dirTrash())
+        be sisa = 30 - idiv(umurItem(id), 86400)
+        if sisa <= 7
+            be jml += 1
+            if sisa < paling
+                be paling = sisa
+    if jml == 0
+        return
+    if paling < 0
+        be paling = 0
+    be benda = " items in the trash will be removed within "
+    if jml == 1
+        be benda = " item in the trash will be removed in "
+    be hari = " days."
+    if paling == 1
+        be hari = " day."
+    ingatkan("trash", str(jml) + benda + str(paling) + hari, "run \"ezsh trash\" to see them or \"ezsh clear trash\" to empty it now.", "")
+
+# ezsh trash | ezsh clear trash
+func perintahTrash(arg list string) int
+    if len(arg) == 2 and arg[0] == "clear" and arg[1] == "trash"
+        be jml = bersihTrash(true)
+        write("trash emptied (" + str(jml) + " items)\n")
+        return 0
+    if len(arg) == 1 and arg[0] == "trash"
+        be daftar = isiDir(dirTrash())
+        if len(daftar) == 0
+            write("the trash is empty\n")
+        for id in daftar
+            be asal = ""
+            if fileExists(dirTrash() + "/" + id + "/orig")
+                be asal = readFile(dirTrash() + "/" + id + "/orig")
+            write(str(30 - idiv(umurItem(id), 86400)) + " days left  " + asal + "\n")
+        return 0
+    kesalahan("usage: ezsh trash | ezsh clear trash")
+    return 2
+
+func catatUndo(jenis string, a1 string, a2 string)
+    if cfgUndo and modeInter
+        tambahBerkas(dirData() + "/undo", str(nomorAkhir) + "\t" + jenis + "\t" + a1 + "\t" + a2 + "\n")
+
+# opsi rm: [0] huruf opsi (r f v p), [1] pesan salah, [2..] berkas
+func uraiRm(arg list string) list string
+    be hasil list string
+    be huruf = ""
+    be salah = ""
+    be berkasRm list string
+    be selesai = false
+    for w in arg
+        if not selesai and w == "--"
+            be selesai = true
+        else if not selesai and startsWith(w, "--")
+            if w == "--recursive"
+                be huruf += "r"
+            else if w == "--force"
+                be huruf += "f"
+            else if w == "--verbose"
+                be huruf += "v"
+            else if w == "--permanent"
+                be huruf += "p"
+            else
+                be salah = "rm: unrecognized option '" + w + "'"
+        else if not selesai and len(w) > 1 and startsWith(w, "-")
+            for h in split(slice(w, 1), "")
+                if h == "R"
+                    be huruf += "r"
+                else if contains("rfvp", h)
+                    be huruf += h
+                else
+                    be salah = "rm: invalid option -- '" + h + "'"
+        else
+            add(berkasRm, w)
+    add(hasil, huruf)
+    add(hasil, salah)
+    for w in berkasRm
+        add(hasil, w)
+    return hasil
+
+func terlarang(f string) bool
+    return f == "/" or f == "." or f == ".." or endsWith(f, "/.") or endsWith(f, "/..")
+
+# rm: ke trash; rm -p (rm -rfp) menghapus sungguhan
+func perintahRm(arg list string) int
+    be u = uraiRm(arg)
+    be huruf = u[0]
+    if u[1] != ""
+        kesalahan(u[1])
+        return 1
+    be rekursif = contains(huruf, "r")
+    be paksa = contains(huruf, "f")
+    be cerewet = contains(huruf, "v")
+    if len(u) == 2
+        if paksa
+            return 0
+        kesalahan("rm: missing operand")
+        return 1
+    be kode = 0
+    if contains(huruf, "p")
+        be kata list string
+        add(kata, "rm")
+        if rekursif
+            add(kata, "-r")
+        if paksa
+            add(kata, "-f")
+        if cerewet
+            add(kata, "-v")
+        add(kata, "--")
+        for i in range(len(u) - 2)
+            if terlarang(u[2 + i])
+                kesalahan("rm: refusing to remove '" + u[2 + i] + "'")
+                return 1
+            add(kata, u[2 + i])
+        return jalankanTunggu(kata)
+    for i in range(len(u) - 2)
+        be f = u[2 + i]
+        if terlarang(f)
+            kesalahan("rm: refusing to remove '" + f + "'")
+            be kode = 1
+        else if not ada(f)
+            if not paksa
+                kesalahan("rm: cannot remove '" + f + "': No such file or directory")
+                be kode = 1
+        else if adaDir(f) and not rekursif
+            kesalahan("rm: cannot remove '" + f + "': Is a directory")
+            be kode = 1
+        else
+            be id = buangKeTrash(f)
+            if id == ""
+                kesalahan("rm: could not move '" + f + "' to the trash")
+                be kode = 1
+            else
+                catatUndo("rm", id, mutlak(f))
+                if cerewet
+                    write("moved '" + f + "' to the trash\n")
+    return kode
+
+# pasangan "sumber<TAB>tujuan" dari mv/cp; kosong kalau opsinya belum dikenal atau tak jelas
+func pasangan(a list string) list string
+    be hasil list string
+    be op list string
+    be selesai = false
+    for i in range(len(a) - META - 1)
+        be w = a[META + 1 + i]
+        if not selesai and w == "--"
+            be selesai = true
+        else if not selesai and startsWith(w, "--")
+            if w != "--force" and w != "--verbose" and w != "--recursive"
+                return hasil
+        else if not selesai and len(w) > 1 and startsWith(w, "-")
+            for h in split(slice(w, 1), "")
+                if not contains("fvrRap", h)
+                    return hasil
+        else
+            add(op, w)
+    if len(op) < 2
+        return hasil
+    be tujuan = op[len(op) - 1]
+    be dirTujuan = adaDir(tujuan)
+    if len(op) > 2 and not dirTujuan
+        return hasil
+    for i in range(len(op) - 1)
+        if dirTujuan
+            add(hasil, op[i] + "\t" + bersihSlash(tujuan) + "/" + namaDari(op[i]))
+        else
+            add(hasil, op[i] + "\t" + tujuan)
+    return hasil
+
+# kembalikan file yang sempat disingkirkan (baris "ow") kalau perintahnya gagal
+func batalSiap(rec string)
+    for b in split(rec, "\n")
+        be kol = split(b, "\t")
+        if len(kol) >= 3 and kol[0] == "ow"
+            pulihTrash(kol[1], kol[2])
+
+# sebelum mv/cp jalan: singkirkan file tujuan yang akan tertimpa ke trash, kembalikan catatan undo
+func siapUbah(a list string) string
+    be rec = ""
+    if not cfgUndo or not modeInter
+        return rec
+    be jenis = a[META]
+    for ps in pasangan(a)
+        be bag = split(ps, "\t")
+        be sumber = bag[0]
+        be tujuan = bag[1]
+        if ada(tujuan)
+            if adaDir(tujuan)
+                batalSiap(rec)
+                return ""
+            be id = buangKeTrash(tujuan)
+            if id == ""
+                batalSiap(rec)
+                return ""
+            be rec += "ow\t" + id + "\t" + mutlak(tujuan) + "\n"
+        if jenis == "mv"
+            be rec += "mv\t" + mutlak(sumber) + "\t" + mutlak(tujuan) + "\n"
+        else
+            be rec += "cp\t" + mutlak(tujuan) + "\t\n"
+    return rec
+
+func selesaiUbah(rec string, kode int)
+    if rec == ""
+        return
+    if kode != 0
+        batalSiap(rec)
+        return
+    for b in split(rec, "\n")
+        if b != ""
+            tambahBerkas(dirData() + "/undo", str(nomorAkhir) + "\t" + b + "\n")
+
+# undo [NOMOR]
+func perintahUndo(arg list string) int
+    if not cfgUndo
+        kesalahan("undo is off (undo = false in ~/.ezshrc)")
+        return 1
+    if len(arg) > 1 or (len(arg) == 1 and not semuaAngka(arg[0]))
+        kesalahan("usage: undo [NUMBER]")
+        return 2
+    be f = dirData() + "/undo"
+    be semua list string
+    if fileExists(f)
+        for b in readLines(f)
+            if b != ""
+                add(semua, b)
+    if len(semua) == 0
+        kesalahan("undo: nothing to undo")
+        return 1
+    be kolAkhir = split(semua[len(semua) - 1], "\t")
+    be nomor = kolAkhir[0]
+    if len(arg) == 1
+        be nomor = str(int(arg[0]))
+    be milik list string
+    be sisa = ""
+    for b in semua
+        be kol = split(b, "\t")
+        if kol[0] == nomor
+            add(milik, b)
+        else
+            be sisa += b + "\n"
+    if len(milik) == 0
+        kesalahan("undo: command " + nomor + " has nothing to undo (see: history undoable)")
+        return 1
+    be gagal = false
+    for i in range(len(milik))
+        be kolU = split(milik[len(milik) - 1 - i], "\t")
+        be jenis = kolU[1]
+        be ok = true
+        if jenis == "mv"
+            if ada(kolU[2])
+                kesalahan("undo: " + kolU[2] + " already exists, not overwriting it")
+                be ok = false
+            else if not ada(kolU[3])
+                kesalahan("undo: " + kolU[3] + " is gone, nothing to move back")
+                be ok = false
+            else
+                be ok = pindah(kolU[3], kolU[2])
+        else if jenis == "cp"
+            if ada(kolU[2])
+                be ok = buangKeTrash(kolU[2]) != ""
+            else
+                kesalahan("undo: " + kolU[2] + " is gone")
+                be ok = false
+        else
+            be ok = pulihTrash(kolU[2], kolU[3])
+        if not ok
+            be gagal = true
+    if gagal
+        kesalahan("undo: command " + nomor + " was only partly undone, kept it in the undo list")
+        return 1
+    writeFile(f, sisa)
+    write("undid command " + nomor + "\n")
+    return 0
+
+func daftarKoma(l list string) string
+    be s = ""
+    for i in range(len(l))
+        if i > 0
+            be s += ", "
+        be s += l[i]
+    return s
+
+# baris penjelasan satu tahap: "!" di depan = berbahaya, " " = biasa
+func jelaskanTahap(a list string) string
+    be hasil = ""
+    if len(a) > META
+        be nm = a[META]
+        be arg list string
+        for i in range(len(a) - META - 1)
+            add(arg, a[META + 1 + i])
+        if nm == "rm"
+            be u = uraiRm(arg)
+            be daftar = ""
+            for i in range(len(u) - 2)
+                if i > 0
+                    be daftar += ", "
+                be daftar += u[2 + i]
+            if daftar != "" and u[1] == ""
+                if contains(u[0], "p")
+                    be hasil += "!rm -p permanently deletes: " + daftar + " (this cannot be undone)\n"
+                else
+                    be hasil += " rm moves to the trash: " + daftar + "\n"
+        else if nm == "mv" or nm == "cp"
+            for ps in pasangan(a)
+                be bag = split(ps, "\t")
+                be kalimat = nm + ": " + bag[0] + " -> " + bag[1]
+                be bahaya = false
+                if ada(bag[1])
+                    if cfgUndo
+                        be kalimat += " (replaces the existing file, the old one goes to the trash)"
+                    else
+                        be kalimat += " (replaces the existing file, this cannot be undone)"
+                        be bahaya = true
+                if bahaya
+                    be hasil += "!" + kalimat + "\n"
+                else
+                    be hasil += " " + kalimat + "\n"
+        else if nm == "dd"
+            for w in arg
+                if startsWith(w, "of=")
+                    be hasil += "!dd writes raw data to " + slice(w, 3) + "\n"
+        else if startsWith(nm, "mkfs") or nm == "wipefs" or nm == "shred"
+            be hasil += "!" + nm + " can destroy the data on: " + daftarKoma(arg) + "\n"
+    if a[1] != "" and a[2] == "0" and ada(a[1]) and not adaDir(a[1]) and ukuranBerkas(a[1]) > 0
+        be hasil += "!> overwrites " + a[1] + " (" + str(ukuranBerkas(a[1])) + " bytes, this cannot be undone)\n"
+    return hasil
+
+# tampilkan preview dan tanya; true kalau lanjut
+func pratinjau(pipa string) bool
+    be teks = ""
+    for s in split(pipa, SEP2)
+        if s != ""
+            be teks += jelaskanTahap(uraikan(s))
+    be tampil = ""
+    for b in split(teks, "\n")
+        if b != "" and (substr(b, 0, 1) == "!" or cfgPreview == "always")
+            be tampil += "    " + slice(b, 1) + "\n"
+    if tampil == ""
+        return true
+    tulisGalat("ezsh: preview of this command:\n" + tampil)
+    tulisGalat("ezsh: continue? [y/N] ")
+    be jawab = trim(bacaBaris())
+    if eof
+        return false
+    return jawab == "y" or jawab == "yes"
+
 # ---- perintah bawaan
 func bawaan(nama string) bool
-    return nama == "cd" or nama == "exit" or nama == "export" or nama == "unset" or nama == "pwd" or nama == "echo" or nama == "help" or nama == "history"
+    return nama == "cd" or nama == "exit" or nama == "export" or nama == "unset" or nama == "pwd" or nama == "echo" or nama == "help" or nama == "history" or nama == "rm" or nama == "undo"
 
 # bawaan yang mengubah keadaan shell: harus jalan di proses shell sendiri
 func bawaanNegara(nama string) bool
@@ -667,8 +1196,13 @@ func jalankanBawaan(a list string) int
         return 0
     if nama == "history"
         return riwayat(arg)
-    write("ezsh builtins: cd [dir|-], exit [n], export NAME=value, unset NAME, pwd, echo [-n], history, help\n")
-    write("history: history [WORD...] | history clear | history --remove NUMBER...   ezsh reminder off|on|list\n")
+    if nama == "rm"
+        return perintahRm(arg)
+    if nama == "undo"
+        return perintahUndo(arg)
+    write("ezsh builtins: cd [dir|-], exit [n], export NAME=value, unset NAME, pwd, echo [-n], history, rm, undo, help\n")
+    write("history: history [WORD...] | history undoable | history clear | history --remove NUMBER...   ezsh reminder off|on|list\n")
+    write("rm moves to the trash (30 days); rm -p / rm -rfp deletes for real. undo [NUMBER] reverses rm, mv, cp. ezsh trash | ezsh clear trash\n")
     write("operators: | < > >> 2> 2>&1 ; && ||   quoting: '..' \"..\" \\   variables: $NAME ${NAME} $?   ~ for home\n")
     return 0
 
@@ -778,6 +1312,7 @@ func jalankanPipa(pipa string) int
         if s != ""
             add(ts, s)
     be n = len(ts)
+    be catatan = ""
     if n == 1
         be a = uraikan(ts[0])
         if len(a) == META
@@ -785,6 +1320,8 @@ func jalankanPipa(pipa string) int
             return 0
         if bawaanNegara(a[META])
             return jalankanBawaan(a)
+        if a[META] == "mv" or a[META] == "cp"
+            be catatan = siapUbah(a)
     be fds = alloc(8 * n + 8)
     for k in range(n - 1)
         callp(libc("pipe"), fds + 8 * k)
@@ -805,6 +1342,7 @@ func jalankanPipa(pipa string) int
             kesalahan("cannot start a process (fork failed)")
     free(fds)
     free(pidbuf)
+    selesaiUbah(catatan, akhir)
     return akhir
 
 # jalankan satu pipeline kalau syaratnya (sambungan sebelumnya) terpenuhi
@@ -813,6 +1351,10 @@ func jalankanBila(sambung string, pipa string)
         return
     if sambung == "||" and status == 0
         return
+    if tampilPreview and cfgPreview != "never"
+        if not pratinjau(pipa)
+            be status = 1
+            return
     be status = jalankanPipa(pipa)
 
 func salahSintaks(dekat string)
@@ -879,6 +1421,8 @@ func jalankanBaris(baris string)
         kesalahan(galat)
         be status = 2
         return
+    if tampilPreview and cfgTypo != "off"
+        be t = perbaikiTypo(t)
     jalankan(t)
 
 # ---- masukan
@@ -897,6 +1441,524 @@ func bacaBaris() string
         if c == 10
             return hasil
         be hasil = hasil + chr(c)
+    return hasil
+
+# ---- fase C: terminal mentah dan edit baris
+be termAsli = alloc(128)
+be termMentah = alloc(128)
+be winBuf = alloc(16)
+be barisKursor = 0                     # kursor ada di baris layar ke berapa dari awal baris yang diedit
+
+# matikan ISIG, ICANON, ECHO, IEXTEN supaya tiap tombol sampai ke ezsh
+func mentah() bool
+    if s32(callp(libc("tcgetattr"), 0, termAsli)) != 0
+        return false
+    callp(libc("tcgetattr"), 0, termMentah)
+    be lflag = peek(termMentah, 12, "int")
+    for bit in split("1 2 8 32768")
+        if idiv(lflag, int(bit)) % 2 == 1
+            be lflag -= int(bit)
+    poke(termMentah, 12, "int", lflag)
+    poke8(termMentah, 23, 1)           # c_cc[VMIN]
+    poke8(termMentah, 22, 0)           # c_cc[VTIME]
+    return s32(callp(libc("tcsetattr"), 0, 1, termMentah)) == 0
+
+func pulihTerm()
+    callp(libc("tcsetattr"), 0, 1, termAsli)
+
+func lebarTerm() int
+    if s32(callp(libc("ioctl"), 1, 21523, winBuf)) != 0
+        return 80
+    be kolom = peek(winBuf, 2, "int16")
+    if kolom <= 0
+        return 80
+    return kolom
+
+func bacaBait() int
+    be n = sysCall(0, 0, bufc, 1, 0, 0, 0)
+    if n <= 0
+        return 0 - 1
+    be c = peek8(bufc, 0)
+    if c < 0
+        be c += 256
+    return c
+
+# byte lanjutan UTF-8 (bukan awal karakter)
+func lanjutan(s string, i int) bool
+    be c = ord(s, i)
+    if c < 0
+        be c += 256
+    return c >= 128 and c < 192
+
+func lebarTampil(s string) int
+    be n = 0
+    for i in range(len(s))
+        if not lanjutan(s, i)
+            be n += 1
+    return n
+
+func mundur(s string, pos int) int
+    be i = pos - 1
+    loop i > 0 and lanjutan(s, i)
+        be i -= 1
+    if i < 0
+        return 0
+    return i
+
+func maju(s string, pos int) int
+    if pos >= len(s)
+        return len(s)
+    be i = pos + 1
+    loop i < len(s) and lanjutan(s, i)
+        be i += 1
+    return i
+
+func mundurKata(s string, pos int) int
+    be i = pos
+    loop i > 0 and substr(s, i - 1, 1) == " "
+        be i -= 1
+    loop i > 0 and substr(s, i - 1, 1) != " "
+        be i -= 1
+    return i
+
+func majuKata(s string, pos int) int
+    be i = pos
+    loop i < len(s) and substr(s, i, 1) == " "
+        be i += 1
+    loop i < len(s) and substr(s, i, 1) != " "
+        be i += 1
+    return i
+
+# gambar ulang baris yang diedit (awalan = bagian terakhir prompt)
+func gambar(awalan string, isi string, pos int)
+    be esc = chr(27)
+    be kolom = lebarTerm()
+    be keluar = ""
+    if barisKursor > 0
+        be keluar += esc + "[" + str(barisKursor) + "A"
+    be keluar += "\r" + esc + "[J" + awalan + isi
+    be semua = lebarTampil(awalan) + lebarTampil(isi)
+    be kur = lebarTampil(awalan) + lebarTampil(substr(isi, 0, pos))
+    if semua > 0 and semua % kolom == 0
+        be keluar += "\n"
+    be naik = idiv(semua, kolom) - idiv(kur, kolom)
+    if naik > 0
+        be keluar += esc + "[" + str(naik) + "A"
+    be keluar += "\r"
+    if kur % kolom > 0
+        be keluar += esc + "[" + str(kur % kolom) + "C"
+    write(keluar)
+    be barisKursor = idiv(kur, kolom)
+
+# tombol sesudah ESC
+func tombolKhusus() string
+    be b = bacaBait()
+    if b != 91 and b != 79
+        return ""
+    be angka = ""
+    be c = bacaBait()
+    loop c >= 0 and (c < 64 or c > 126)
+        be angka += chr(c)
+        be c = bacaBait()
+    be ctrl = angka == "1;5"
+    if c == 65
+        return "atas"
+    if c == 66
+        return "bawah"
+    if c == 67
+        if ctrl
+            return "katakanan"
+        return "kanan"
+    if c == 68
+        if ctrl
+            return "katakiri"
+        return "kiri"
+    if c == 72
+        return "awal"
+    if c == 70
+        return "akhir"
+    if c == 126
+        if angka == "3"
+            return "hapus"
+        if angka == "1" or angka == "7"
+            return "awal"
+        if angka == "4" or angka == "8"
+            return "akhir"
+    return ""
+
+func tulisKepala(kepala list string)
+    for i in range(len(kepala) - 1)
+        write(kepala[i] + "\n")
+
+func editBaris(teksPrompt string) string
+    be kepala = split(teksPrompt, "\n")
+    be awalan = kepala[len(kepala) - 1]
+    # kalau output sebelumnya tidak diakhiri baris baru, jangan sampai tertimpa
+    write(chr(27) + "[7m%" + chr(27) + "[0m" + spasi(lebarTerm() - 1) + "\r" + chr(27) + "[K")
+    tulisKepala(kepala)
+    be daftar list string
+    if fileExists(jalurRiwayat())
+        for b in readLines(jalurRiwayat())
+            if nomorBaris(b) >= 0
+                add(daftar, perintahBaris(b))
+    be letak = len(daftar)
+    be draf = ""
+    be isi = ""
+    be pos = 0
+    be barisKursor = 0
+    gambar(awalan, isi, pos)
+    loop true
+        be c = bacaBait()
+        be aksi = ""
+        if c < 0
+            be eof = true
+            return isi
+        if c == 10 or c == 13
+            gambar(awalan, isi, len(isi))
+            write("\n")
+            return isi
+        if c == 3
+            gambar(awalan, isi, len(isi))
+            write("^C\n")
+            be status = 130
+            return ""
+        if c == 4
+            if isi == ""
+                be eof = true
+                return ""
+            be aksi = "hapus"
+        else if c == 127 or c == 8
+            if pos > 0
+                be k = mundur(isi, pos)
+                be isi = substr(isi, 0, k) + slice(isi, pos)
+                be pos = k
+        else if c == 1
+            be aksi = "awal"
+        else if c == 5
+            be aksi = "akhir"
+        else if c == 2
+            be aksi = "kiri"
+        else if c == 6
+            be aksi = "kanan"
+        else if c == 16
+            be aksi = "atas"
+        else if c == 14
+            be aksi = "bawah"
+        else if c == 21
+            be isi = slice(isi, pos)
+            be pos = 0
+        else if c == 11
+            be isi = substr(isi, 0, pos)
+        else if c == 23
+            be k = mundurKata(isi, pos)
+            be isi = substr(isi, 0, k) + slice(isi, pos)
+            be pos = k
+        else if c == 12
+            write(chr(27) + "[H" + chr(27) + "[2J")
+            tulisKepala(kepala)
+            be barisKursor = 0
+        else if c == 9
+            be sisip = lengkapi(isi, pos, awalan, kepala)
+            be isi = substr(isi, 0, pos) + sisip + slice(isi, pos)
+            be pos += len(sisip)
+        else if c == 27
+            be aksi = tombolKhusus()
+        else if c >= 32
+            be huruf = chr(c)
+            # karakter UTF-8 dibaca utuh dulu baru digambar
+            be sisaBait = 0
+            if c >= 240
+                be sisaBait = 3
+            else if c >= 224
+                be sisaBait = 2
+            else if c >= 192
+                be sisaBait = 1
+            for i in range(sisaBait)
+                be huruf += chr(bacaBait())
+            be isi = substr(isi, 0, pos) + huruf + slice(isi, pos)
+            be pos += len(huruf)
+        if aksi == "kiri"
+            be pos = mundur(isi, pos)
+        else if aksi == "kanan"
+            be pos = maju(isi, pos)
+        else if aksi == "katakiri"
+            be pos = mundurKata(isi, pos)
+        else if aksi == "katakanan"
+            be pos = majuKata(isi, pos)
+        else if aksi == "awal"
+            be pos = 0
+        else if aksi == "akhir"
+            be pos = len(isi)
+        else if aksi == "hapus"
+            be isi = substr(isi, 0, pos) + slice(isi, maju(isi, pos))
+        else if aksi == "atas" and letak > 0
+            if letak == len(daftar)
+                be draf = isi
+            be letak -= 1
+            be isi = daftar[letak]
+            be pos = len(isi)
+        else if aksi == "bawah" and letak < len(daftar)
+            be letak += 1
+            if letak == len(daftar)
+                be isi = draf
+            else
+                be isi = daftar[letak]
+            be pos = len(isi)
+        gambar(awalan, isi, pos)
+    return isi
+
+# ---- Tab
+func pemisahKata(h string) bool
+    return h == " " or h == "|" or h == ";" or h == "&" or h == "<" or h == ">"
+
+func namaBawaan() list string
+    return split("cd exit export unset pwd echo help history rm undo")
+
+func lebihKecil(a string, b string) bool
+    be n = len(a)
+    if len(b) < n
+        be n = len(b)
+    for i in range(n)
+        if ord(a, i) != ord(b, i)
+            return ord(a, i) < ord(b, i)
+    return len(a) < len(b)
+
+func urutkan(l list string) list string
+    be hasil list string
+    for x in l
+        be baru list string
+        be masuk = false
+        for y in hasil
+            if not masuk and lebihKecil(x, y)
+                add(baru, x)
+                be masuk = true
+            add(baru, y)
+        if not masuk
+            add(baru, x)
+        be hasil = baru
+    return hasil
+
+func bisaDibuka(path string) bool
+    be d = callp(libc("opendir"), cstr(path))
+    if d == 0
+        return false
+    callp(libc("closedir"), d)
+    return true
+
+# nama program di PATH yang berawalan "awal"
+func programBerawalan(awal string) list string
+    be hasil list string
+    be sudah map string
+    for n in namaBawaan()
+        if startsWith(n, awal)
+            add(hasil, n)
+            be sudah[n] = "1"
+    for d in split(ambilVar("PATH"), ":")
+        if d != ""
+            for n in isiDir(d)
+                if startsWith(n, awal) and not contains(sudah, n)
+                    add(hasil, n)
+                    be sudah[n] = "1"
+    return hasil
+
+func awalanSama(l list string) string
+    be s = l[0]
+    for x in l
+        loop not startsWith(x, s)
+            be s = substr(s, 0, len(s) - 1)
+    return s
+
+func lindungi(s string) string
+    be hasil = ""
+    for i in range(len(s))
+        be h = substr(s, i, 1)
+        if h == " " or h == "'" or h == "\"" or h == "\\" or h == "|" or h == "&" or h == ";" or h == "<" or h == ">" or h == "(" or h == ")" or h == "$" or h == "#"
+            be hasil += "\\"
+        be hasil += h
+    return hasil
+
+# teks yang perlu disisipkan di posisi kursor; kalau ada banyak pilihan, daftarnya dicetak
+func lengkapi(isi string, pos int, awalan string, kepala list string) string
+    be i = pos
+    loop i > 0 and (not pemisahKata(substr(isi, i - 1, 1)) or (i >= 2 and substr(isi, i - 2, 1) == "\\"))
+        be i -= 1
+    be mentahKata = substr(isi, i, pos - i)
+    be kutip = startsWith(mentahKata, "'") or startsWith(mentahKata, "\"")
+    if kutip
+        be mentahKata = slice(mentahKata, 1)
+    be kata = ""
+    be lolos = false
+    for j in range(len(mentahKata))
+        be h = substr(mentahKata, j, 1)
+        if h == "\\" and not lolos and not kutip
+            be lolos = true
+        else
+            be kata += h
+            be lolos = false
+    be depan = trim(substr(isi, 0, i))
+    be posisiPerintah = depan == ""
+    if depan != ""
+        be akhirDepan = substr(depan, len(depan) - 1, 1)
+        be posisiPerintah = akhirDepan == "|" or akhirDepan == ";" or akhirDepan == "&"
+    be calon list string
+    be folder = ""
+    be dasar = kata
+    if posisiPerintah and not contains(kata, "/")
+        if kata == ""
+            return ""
+        be calon = programBerawalan(kata)
+    else
+        be bagian = len(kata)
+        loop bagian > 0 and substr(kata, bagian - 1, 1) != "/"
+            be bagian -= 1
+        be folder = substr(kata, 0, bagian)
+        be dasar = slice(kata, bagian)
+        be nyata = folder
+        if startsWith(nyata, "~/")
+            be nyata = ambilVar("HOME") + slice(nyata, 1)
+        if nyata == ""
+            be nyata = "."
+        for n in isiDir(nyata)
+            if startsWith(n, dasar) and (startsWith(dasar, ".") or not startsWith(n, "."))
+                add(calon, n)
+        be folder = nyata
+    if len(calon) == 0
+        return ""
+    be sama = awalanSama(calon)
+    be tambahan = slice(sama, len(dasar))
+    if not kutip
+        be tambahan = lindungi(tambahan)
+    if len(calon) == 1
+        if folder != "" and bisaDibuka(folder + "/" + calon[0])
+            return tambahan + "/"
+        return tambahan + " "
+    if tambahan != ""
+        return tambahan
+    # tidak ada yang bisa ditambah: tampilkan pilihannya di bawah baris
+    gambar(awalan, isi, len(isi))
+    write("\n")
+    if len(calon) > 100
+        write(str(len(calon)) + " possibilities, type more letters\n")
+    else
+        be lebar = 0
+        for n in calon
+            if len(n) > lebar
+                be lebar = len(n)
+        be perBaris = idiv(lebarTerm(), lebar + 2)
+        if perBaris < 1
+            be perBaris = 1
+        be ke2 = 0
+        for n in urutkan(calon)
+            be ke2 += 1
+            if ke2 % perBaris == 0
+                write(n + "\n")
+            else
+                write(n + spasi(lebar + 2 - len(n)))
+        if ke2 % perBaris != 0
+            write("\n")
+    tulisKepala(kepala)
+    be barisKursor = 0
+    return ""
+
+# ---- typo_fix
+# 1 = dua huruf tertukar, 2 = kurang/lebih satu huruf, 3 = satu huruf beda, 0 = tidak dekat
+func jarakTypo(a string, b string) int
+    if a == b
+        return 0
+    if len(a) == len(b)
+        be beda = 0
+        be awalBeda = 0 - 1
+        for i in range(len(a))
+            if ord(a, i) != ord(b, i)
+                be beda += 1
+                if awalBeda < 0
+                    be awalBeda = i
+        if beda == 1
+            return 3
+        if beda == 2 and awalBeda + 1 < len(a) and ord(a, awalBeda) == ord(b, awalBeda + 1) and ord(a, awalBeda + 1) == ord(b, awalBeda)
+            return 1
+        return 0
+    be panjang = a
+    be pendek = b
+    if len(b) > len(a)
+        be panjang = b
+        be pendek = a
+    if len(panjang) - len(pendek) != 1
+        return 0
+    be i = 0
+    loop i < len(pendek) and ord(panjang, i) == ord(pendek, i)
+        be i += 1
+    if slice(panjang, i + 1) == slice(pendek, i)
+        return 2
+    return 0
+
+# nama perintah yang paling mungkin dimaksud; "" kalau tidak ada
+func saranPerintah(nama string) string
+    if len(nama) < 2
+        return ""
+    be pakai map string
+    if fileExists(jalurRiwayat())
+        for b in readLines(jalurRiwayat())
+            if nomorBaris(b) >= 0
+                be bagian = split(perintahBaris(b))
+                if len(bagian) > 0
+                    be kata = bagian[0]
+                    be lama = 0
+                    if contains(pakai, kata)
+                        be lama = int(pakai[kata])
+                    be pakai[kata] = str(lama + 1)
+    be terbaik = ""
+    be nilaiTerbaik = 0
+    for n in programBerawalan("")
+        be selisih = len(n) - len(nama)
+        if selisih >= 0 - 1 and selisih <= 1
+            be j = jarakTypo(nama, n)
+            if j > 0 and (len(nama) > 2 or j == 1)
+                # jenis salah ketik dulu, lalu yang paling sering dipakai, lalu yang terpendek
+                be sering = 0
+                if contains(pakai, n)
+                    be sering = int(pakai[n])
+                if sering > 9999
+                    be sering = 9999
+                be nilai = (4 - j) * 1000000 + sering * 100 + 99 - len(n)
+                if nilai > nilaiTerbaik
+                    be nilaiTerbaik = nilai
+                    be terbaik = n
+    return terbaik
+
+# perintah yang tidak boleh dijalankan otomatis hasil tebakan
+func berbahaya(nama string) bool
+    return nama == "rm" or nama == "mv" or nama == "cp" or nama == "dd" or nama == "shred" or nama == "wipefs" or startsWith(nama, "mkfs") or nama == "reboot" or nama == "poweroff" or nama == "shutdown" or nama == "halt" or nama == "kill" or nama == "killall"
+
+func perbaikiTypo(t list string) list string
+    be hasil list string
+    be awalPerintah = true
+    be lewati = false
+    for tk in t
+        be pakaiTk = tk
+        be isi = slice(tk, 1)
+        if substr(tk, 0, 1) == "w"
+            be teks = slice(isi, 1)
+            if lewati
+                be lewati = false
+            else if awalPerintah and not adaAssign(teks)
+                be awalPerintah = false
+                if substr(isi, 0, 1) == "u" and teks != "" and not contains(teks, "/") and not contains(teks, MARK) and not bawaan(teks) and cariProgram(teks) == ""
+                    be saran = saranPerintah(teks)
+                    if saran != ""
+                        if cfgTypo == "auto" and not berbahaya(saran)
+                            kesalahan("running \"" + saran + "\" instead of \"" + teks + "\".")
+                            be pakaiTk = "wu" + saran
+                        else
+                            tulisGalat("ezsh: command not found: " + teks + ". did you mean \"" + saran + "\"? [y/N] ")
+                            be jawab = trim(bacaBaris())
+                            if jawab == "y" or jawab == "yes"
+                                be pakaiTk = "wu" + saran
+        else if isi == "<" or isi == ">" or isi == ">>" or isi == "2>"
+            be lewati = true
+        else if isi != "2>&1"
+            be awalPerintah = true
+        add(hasil, pakaiTk)
     return hasil
 
 func prompt(pengguna string, host string) string
@@ -944,6 +2006,11 @@ if argc >= 2 and fromC(peek64(sp, 16)) == "reminder"
     for i in range(argc - 2)
         add(argRem, fromC(peek64(sp, 24 + 8 * i)))
     exit(perintahReminder(argRem))
+if argc >= 2 and (fromC(peek64(sp, 16)) == "trash" or fromC(peek64(sp, 16)) == "clear")
+    be argTrash list string
+    for i in range(argc - 1)
+        add(argTrash, fromC(peek64(sp, 16 + 8 * i)))
+    exit(perintahTrash(argTrash))
 if argc >= 3 and fromC(peek64(sp, 16)) == "-c"
     jalankanBaris(fromC(peek64(sp, 24)))
     exit(status)
@@ -960,6 +2027,8 @@ if argc >= 2
     exit(status)
 
 be interaktif = callp(libc("isatty"), 0) == 1
+be modeInter = interaktif
+be tampilPreview = interaktif
 be pengguna = ambilVar("USER")
 if pengguna == ""
     be pengguna = trim(shText("id -un"))
@@ -975,10 +2044,17 @@ if interaktif
     muatBisu()
     muatConfig()
     muatNomor()
+    bersihTrash(false)
+    ingatkanTrash()
 loop true
-    if interaktif
-        write(prompt(pengguna, host))
-    be baris = bacaBaris()
+    be baris = ""
+    if interaktif and mentah()
+        be baris = editBaris(prompt(pengguna, host))
+        pulihTerm()
+    else
+        if interaktif
+            write(prompt(pengguna, host))
+        be baris = bacaBaris()
     if eof
         if interaktif
             write("\n")
