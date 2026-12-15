@@ -275,7 +275,7 @@ tulis("/etc/mkinitcpio.d/linux.preset", "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESE
 be grafis = "kms "
 if shCode("lspci -n -d 10de: | grep -q .") == 0
     be grafis = ""
-tulis("/etc/mkinitcpio.conf.d/gemmova.conf", "HOOKS=(base udev gemmova-splash autodetect microcode modconf " + grafis + "keyboard block filesystems)\n")
+tulis("/etc/mkinitcpio.conf.d/gemmova.conf", "HOOKS=(base gemmova-splash udev autodetect microcode modconf " + grafis + "keyboard block filesystems)\n")
 jalan("arch-chroot /mnt mkinitcpio -P >/tmp/mkinitcpio.log 2>&1")
 jalan("arch-chroot /mnt sh -c 'pacman-key --init && pacman-key --populate archlinux' >/tmp/keyring.log 2>&1")
 

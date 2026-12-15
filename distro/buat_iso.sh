@@ -98,7 +98,7 @@ ln -sf ../pacman-init.timer "$A/etc/systemd/system/timers.target.wants/pacman-in
 install -Dm755 out/gemmova-splash "$A/usr/local/bin/gemmova-splash"
 install -Dm644 initcpio/install/gemmova-splash "$A/etc/initcpio/install/gemmova-splash"
 install -Dm644 initcpio/hooks/gemmova-splash "$A/etc/initcpio/hooks/gemmova-splash"
-sed -i '/^HOOKS=/s/ udev / udev gemmova-splash /' "$A/etc/mkinitcpio.conf.d/archiso.conf"
+sed -i '/^HOOKS=/s/(base /(base gemmova-splash /' "$A/etc/mkinitcpio.conf.d/archiso.conf"
 grep -q '^HOOKS=.*gemmova-splash' "$A/etc/mkinitcpio.conf.d/archiso.conf" || { echo "could not add the splash hook"; exit 1; }
 sed -i '/^file_permissions=(/a\  ["/usr/local/bin/gemmova-splash"]="0:0:755"' "$P/profiledef.sh"
 SENYAP="quiet splash loglevel=3 systemd.show_status=false rd.udev.log_level=3"
