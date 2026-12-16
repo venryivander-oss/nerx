@@ -273,9 +273,12 @@ tulis("/etc/mkinitcpio.d/linux.preset", "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESE
 # initramfs ringan: hook udev (busybox) menggantikan systemd bawaan Arch, tanpa fsck (btrfs tidak butuh)
 # dengan GPU NVIDIA, kms hanya memasukkan nouveau (di-blacklist driver NVIDIA) beserta firmware besarnya
 be grafis = "kms "
+be modul = ""
 if shCode("lspci -n -d 10de: | grep -q .") == 0
     be grafis = ""
-tulis("/etc/mkinitcpio.conf.d/gemmova.conf", "HOOKS=(base gemmova-splash udev autodetect microcode modconf " + grafis + "keyboard block filesystems)\n")
+    # driver NVIDIA dimuat dari initramfs: GPU siap ~2 detik lebih awal, dan desktop (X) menunggu GPU
+    be modul = "MODULES=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)\n"
+tulis("/etc/mkinitcpio.conf.d/gemmova.conf", modul + "HOOKS=(base gemmova-splash udev autodetect microcode modconf " + grafis + "keyboard block filesystems)\n")
 jalan("arch-chroot /mnt mkinitcpio -P >/tmp/mkinitcpio.log 2>&1")
 jalan("arch-chroot /mnt sh -c 'pacman-key --init && pacman-key --populate archlinux' >/tmp/keyring.log 2>&1")
 

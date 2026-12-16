@@ -3,6 +3,7 @@
 #   nerx build distro/nwm.nrx -o nwm
 # Tombol (tahan Super; NWM_MOD=alt untuk memakai Alt):
 #   Enter terminal     E file manager     Shift+Q tutup jendela     Shift+E keluar
+#   D kotak ketik program (Enter jalankan, Esc batal)
 #   H J K L pindah fokus                  Shift+Enter jadikan jendela utama
 #   Space floating / tiling               F layar penuh
 #   1..4 workspace                        Shift+1..4 kirim jendela ke workspace
@@ -45,6 +46,14 @@ be fmtJam = cstr("%a %d %b   %H:%M")
 be fmtRam = cstr("RAM %d%%")
 be ws = 0
 be modUtama = 64                       # Mod4 = Super
+be lanc = false                        # kotak ketik program (Super+D) sedang terbuka
+be lancWin = 0
+be lancKanvas = 0
+be lancLukis = 0
+be lancTeks = ""
+be lancLebar = 560
+be lancTinggi = 44
+be etiket = cstr("run")
 be penuh = 0                           # id jendela yang layar penuh
 be jalan = true
 be adaWmLain = false
@@ -156,13 +165,16 @@ func lebarTeks(alamat int, n int) int
     callp(xft("XftTextExtentsUtf8"), dpy, huruf, alamat, n, ukur)
     return peek(ukur, 8, "int16")
 
-func tulis(px int, alamat int, n int, c int)
+func tulisKe(gambar int, px int, py int, alamat int, n int, c int)
     poke64(cat, 0, c)
     poke(cat, 8, "int16", (idiv(c, 65536) % 256) * 257)
     poke(cat, 10, "int16", (idiv(c, 256) % 256) * 257)
     poke(cat, 12, "int16", (c % 256) * 257)
     poke(cat, 14, "int16", 65535)
-    callp(xft("XftDrawStringUtf8"), lukis, cat, huruf, px, 20, alamat, n)
+    callp(xft("XftDrawStringUtf8"), gambar, cat, huruf, px, py, alamat, n)
+
+func tulis(px int, alamat int, n int, c int)
+    tulisKe(lukis, px, 20, alamat, n, c)
 
 func persenRam() int
     be fd = sysCall(2, cstr("/proc/meminfo"), 0, 0, 0, 0, 0)
@@ -458,13 +470,80 @@ func jadikanUtama()
     be wins = baru
     susun()
 
+# ---- kotak ketik program (Super+D): ketik nama program, Enter menjalankan, Esc membatalkan
+func gambarLauncher()
+    callp(x11("XSetForeground"), dpy, gc, 1973806)
+    callp(x11("XFillRectangle"), dpy, lancKanvas, gc, 0, 0, lancLebar, lancTinggi)
+    tulisKe(lancLukis, 16, 28, etiket, 3, 10923464)
+    be kiri = 16 + lebarTeks(etiket, 3) + 14
+    be m = len(lancTeks)
+    if m > 0
+        be a = cstr(lancTeks)
+        tulisKe(lancLukis, kiri, 28, a, m, 13489908)
+        be kiri += lebarTeks(a, m)
+    callp(x11("XSetForeground"), dpy, gc, 11845374)
+    callp(x11("XFillRectangle"), dpy, lancKanvas, gc, kiri + 2, 12, 2, 20)
+    callp(x11("XCopyArea"), dpy, lancKanvas, lancWin, gc, 0, 0, lancLebar, lancTinggi, 0, 0)
+
+func bukaLauncher()
+    if lancWin == 0
+        if lancLebar > lebar - 2 * sela
+            be lancLebar = lebar - 2 * sela
+        be scr = callp(x11("XDefaultScreen"), dpy)
+        be lancWin = callp(x11("XCreateSimpleWindow"), dpy, root, idiv(lebar - lancLebar, 2), atasIsi + 20, lancLebar, lancTinggi, tepi, 11845374, 1973806)
+        be atur = alloc(112)
+        poke(atur, 88, "int", 1)           # override_redirect: tidak ikut diatur
+        callp(x11("XChangeWindowAttributes"), dpy, lancWin, 512, atur)
+        free(atur)
+        callp(x11("XSelectInput"), dpy, lancWin, 32768)
+        be dalam = sx32(callp(x11("XDefaultDepth"), dpy, scr))
+        be lancKanvas = callp(x11("XCreatePixmap"), dpy, root, lancLebar, lancTinggi, dalam)
+        be lancLukis = callp(xft("XftDrawCreate"), dpy, lancKanvas, callp(x11("XDefaultVisual"), dpy, scr), callp(x11("XDefaultColormap"), dpy, scr))
+        bulatkan(lancWin, lancLebar, lancTinggi, tepi)
+    callp(x11("XMapRaised"), dpy, lancWin)
+    # semua ketikan dikirim ke sini sampai kotaknya ditutup
+    if sx32(callp(x11("XGrabKeyboard"), dpy, root, 0, 1, 1, 0)) != 0
+        callp(x11("XUnmapWindow"), dpy, lancWin)
+        return
+    be lanc = true
+    be lancTeks = ""
+    gambarLauncher()
+
+func tutupLauncher()
+    callp(x11("XUngrabKeyboard"), dpy, 0)
+    callp(x11("XUnmapWindow"), dpy, lancWin)
+    be lanc = false
+    be lancTeks = ""
+
+func launcherTombol(status int)
+    be n = sx32(callp(x11("XLookupString"), ev, kerja + 100, 31, kerja + 136, 0))
+    be sim = peek64(kerja, 136)
+    if sim == 65307
+        tutupLauncher()
+    else if sim == 65293 or sim == 65421
+        be perintah = trim(lancTeks)
+        tutupLauncher()
+        if perintah != ""
+            jalankan(perintah)
+    else if sim == 65288
+        if len(lancTeks) > 0
+            be lancTeks = substr(lancTeks, 0, len(lancTeks) - 1)
+        gambarLauncher()
+    else if (status & modUtama) != 0 and sim == 100
+        tutupLauncher()
+    else if (status & 76) == 0 and n == 1 and len(lancTeks) < 60
+        be k = peek8(kerja, 100)
+        if k >= 32 and k < 127
+            be lancTeks = lancTeks + chr(k)
+        gambarLauncher()
+
 # ---- tombol dan mouse
 func kodeTombol(simbol int) int
     return callp(x11("XKeysymToKeycode"), dpy, simbol) & 255
 
 func ambilTombol()
-    # Return, spasi, q f h j k l e, 1..4
-    be daftar = [65293, 32, 113, 102, 104, 106, 107, 108, 101, 49, 50, 51, 52]
+    # Return, spasi, q f h j k l e, 1..4, d
+    be daftar = [65293, 32, 113, 102, 104, 106, 107, 108, 101, 49, 50, 51, 52, 100]
     # diulang dengan CapsLock / NumLock menyala, dan dengan Shift
     be tambahan = [0, 2, 16, 18]
     for simbol in daftar
@@ -513,6 +592,8 @@ func tombolDitekan(kode int, status int)
         geserFokus(2)
     else if kode == kodeTombol(108)
         geserFokus(3)
+    else if kode == kodeTombol(100)
+        bukaLauncher()
     else
         for n in range(4)
             if kode == kodeTombol(49 + n)
@@ -707,7 +788,10 @@ func urus()
     be jenis = peek(ev, 0, "int")
     options jenis
         option 2
-            tombolDitekan(peek(ev, 84, "int"), peek(ev, 80, "int"))
+            if lanc
+                launcherTombol(peek(ev, 80, "int"))
+            else
+                tombolDitekan(peek(ev, 84, "int"), peek(ev, 80, "int"))
         option 4
             mouseDitekan()
         option 5
@@ -719,7 +803,10 @@ func urus()
             if cari(id) >= 0 and geserId == 0 and id != fokus[ws]
                 setFokus(id)
         option 12
-            gambarBar()
+            if lancWin != 0 and peek64(ev, 32) == lancWin
+                gambarLauncher()
+            else
+                gambarBar()
         option 17
             lepas(peek64(ev, 40))
         option 18
