@@ -317,7 +317,7 @@ if sisip
     if formatEsp
         jalan("mkdir -p /mnt/boot/EFI/BOOT && cp /mnt/boot/EFI/Gemmova/systemd-bootx64.efi /mnt/boot/EFI/BOOT/BOOTX64.EFI")
     if not fileExists("/mnt/boot/loader/loader.conf")
-        tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 4\n")
+        tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 0\n")
 else
     jalan("arch-chroot /mnt bootctl install >/tmp/bootctl.log 2>&1")
     tulis("/boot/loader/loader.conf", "default gemmova.conf\ntimeout 0\n")
